@@ -217,6 +217,13 @@ Previously, only conflicts were checked. Now, any check that is blocking the mer
 including the pull request being a draft.
 :::
 
+::: warning Behavior change
+Bitbucket Cloud [ignores stopped builds](https://jira.atlassian.com/browse/BCLOUD-23389), so anyone can bypass its
+builds merge checks by cancelling a build. Previously, Atlantis ignored them too. Now, if the repository enforces
+those checks, a stopped build prevents the apply until it's rerun and passes, even though Bitbucket Cloud still allows
+the merge. Make sure your CI doesn't report skipped jobs as stopped, since rerunning those may not help.
+:::
+
 ::: warning
 
 * Bitbucket Cloud counts the Atlantis commit statuses as builds. Atlantis ignores failed and

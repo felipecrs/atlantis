@@ -4,6 +4,7 @@
 package bitbucketcloud_test
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/http"
@@ -668,6 +669,207 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 			}
 			Ok(t, err)
 			Equals(t, c.ExpMergeable, actMergeable)
+		})
+	}
+}
+
+// Should block on stopped builds if builds are enforced, since Bitbucket doesn't:
+// https://jira.atlassian.com/browse/BCLOUD-23389
+func TestClient_PullIsMergeableStoppedBuilds(t *testing.T) {
+	logger := logging.NewNoopLogger(t)
+	check := func(kind string, required bool, blocking bool) string {
+		return fmt.Sprintf(`{"type": "standard_merge_check", "status": "PASSED", "required": %t, "blocking": %t, "check": {"kind": %q}}`, required, blocking, kind)
+	}
+	passing := check("failed_builds", true, false)
+	failing := check("failed_builds", true, true)
+	longName := strings.Repeat("a", bitbucketcloud.MaxVCSStatusNameLength)
+
+	cases := map[string]struct {
+		Checks []string
+		// Statuses has one entry per page.
+		Statuses   []string
+		StatusName string
+		HTTPStatus int
+		// EndlessPages makes every page have a next one.
+		EndlessPages bool
+		// ExpReason is empty if mergeable.
+		ExpReason   string
+		ExpRequests int
+		ExpErr      string
+	}{
+		"stopped": {
+			Checks:      []string{passing, check("in_progress_builds", true, false), check("minimum_successful_builds", true, false)},
+			Statuses:    []string{`{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "ci", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by stopped_builds",
+			ExpRequests: 1,
+		},
+		"own plan stopped": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "atlantis/plan", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by stopped_builds",
+			ExpRequests: 1,
+		},
+		"not enforced": {
+			Checks:   []string{check("failed_builds", false, false), check("in_progress_builds", false, false)},
+			Statuses: []string{`{"key": "ci", "state": "STOPPED"}`},
+		},
+		"only other checks enforced": {
+			Checks:   []string{check("resolved_tasks", true, false)},
+			Statuses: []string{`{"key": "ci", "state": "STOPPED"}`},
+		},
+		"only in progress builds enforced, and own apply in progress": {
+			Checks:      []string{check("in_progress_builds", true, true)},
+			Statuses:    []string{`{"key": "atlantis/apply", "state": "INPROGRESS"}`},
+			ExpRequests: 1,
+		},
+		"only in progress builds enforced, and stopped": {
+			Checks:      []string{check("in_progress_builds", true, true)},
+			Statuses:    []string{`{"key": "atlantis/apply", "state": "INPROGRESS"}, {"key": "ci", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by in_progress_builds",
+			ExpRequests: 1,
+		},
+		"nothing stopped": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "ci", "state": "SUCCESSFUL"}`},
+			ExpRequests: 1,
+		},
+		"no statuses": {
+			Checks:      []string{passing},
+			Statuses:    []string{``},
+			ExpRequests: 1,
+		},
+		"unsuccessful but not blocking": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "ci", "state": "INPROGRESS"}, {"key": "lint", "state": "FAILED"}`},
+			ExpRequests: 1,
+		},
+		"stopped after another unsuccessful": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "ci", "state": "INPROGRESS"}, {"key": "lint", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by stopped_builds",
+			ExpRequests: 1,
+		},
+		"own apply stopped": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "atlantis/apply", "state": "STOPPED"}, {"key": "atlantis/apply: p1", "state": "STOPPED"}`},
+			ExpRequests: 1,
+		},
+		"own truncated apply stopped": {
+			Checks:      []string{passing},
+			Statuses:    []string{fmt.Sprintf(`{"key": "%s/a...", "state": "STOPPED"}`, longName)},
+			StatusName:  longName,
+			ExpRequests: 1,
+		},
+		"ignored atlantis stopped": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "ignored/plan", "state": "STOPPED"}`},
+			ExpRequests: 1,
+		},
+		"another atlantis stopped": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "other/apply", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by stopped_builds",
+			ExpRequests: 1,
+		},
+		"stopped and own apply failed": {
+			Checks:      []string{failing},
+			Statuses:    []string{`{"key": "atlantis/apply", "state": "FAILED"}, {"key": "ci", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by failed_builds",
+			ExpRequests: 1,
+		},
+		"own applies stopped and failed": {
+			Checks:      []string{failing},
+			Statuses:    []string{`{"key": "atlantis/apply", "state": "STOPPED"}, {"key": "atlantis/apply: p1", "state": "FAILED"}`},
+			ExpRequests: 1,
+		},
+		"stopped and another in progress": {
+			Checks:      []string{passing, check("in_progress_builds", true, true)},
+			Statuses:    []string{`{"key": "lint", "state": "INPROGRESS"}, {"key": "ci", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by in_progress_builds, stopped_builds",
+			ExpRequests: 1,
+		},
+		"stopped and another check": {
+			Checks:      []string{passing, check("resolved_tasks", true, true)},
+			Statuses:    []string{`{"key": "ci", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by resolved_tasks, stopped_builds",
+			ExpRequests: 1,
+		},
+		"stopped on the second page": {
+			Checks:      []string{passing},
+			Statuses:    []string{`{"key": "ci", "state": "SUCCESSFUL"}`, `{"key": "ci2", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by stopped_builds",
+			ExpRequests: 2,
+		},
+		"failed and own apply failed on the second page": {
+			Checks:      []string{failing},
+			Statuses:    []string{`{"key": "ci", "state": "FAILED"}`, `{"key": "atlantis/apply", "state": "FAILED"}`},
+			ExpReason:   "Blocked by failed_builds",
+			ExpRequests: 2,
+		},
+		"too many pages": {
+			Checks:       []string{passing},
+			Statuses:     []string{`{"key": "ci", "state": "SUCCESSFUL"}`},
+			EndlessPages: true,
+			ExpReason:    "Blocked by stopped_builds",
+			ExpRequests:  1000,
+		},
+		"stopped counted as failed by bitbucket": {
+			Checks:      []string{failing},
+			Statuses:    []string{`{"key": "ci", "state": "STOPPED"}`},
+			ExpReason:   "Blocked by failed_builds",
+			ExpRequests: 1,
+		},
+		"own apply stopped counted as failed by bitbucket": {
+			Checks:      []string{failing},
+			Statuses:    []string{`{"key": "atlantis/apply", "state": "STOPPED"}`},
+			ExpRequests: 1,
+		},
+		"error getting statuses": {
+			Checks:      []string{passing},
+			HTTPStatus:  http.StatusTooManyRequests,
+			ExpErr:      "unexpected status code: 429",
+			ExpRequests: 1,
+		},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			requests := 0
+			var testServer *httptest.Server
+			testServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case mergeabilityURL:
+					fmt.Fprintf(w, `{"values": [%s]}`, strings.Join(c.Checks, ",")) // nolint: errcheck
+				case statusesURL:
+					requests++
+					if c.HTTPStatus != 0 {
+						w.WriteHeader(c.HTTPStatus)
+						return
+					}
+					page := min(requests, len(c.Statuses))
+					next := ""
+					if c.EndlessPages || page < len(c.Statuses) {
+						next = fmt.Sprintf("%s%s?page=%d", testServer.URL, statusesURL, page+1)
+					}
+					fmt.Fprintf(w, `{"values": [%s], "next": %q}`, c.Statuses[page-1], next) // nolint: errcheck
+				default:
+					t.Errorf("got unexpected request at %q", r.RequestURI)
+					http.Error(w, "not found", http.StatusNotFound)
+				}
+			}))
+			defer testServer.Close()
+
+			client := bitbucketcloud.New(http.DefaultClient, "user", "pass", "", "runatlantis.io")
+			client.BaseURL = testServer.URL
+
+			actMergeable, err := client.PullIsMergeable(logger, models.Repo{FullName: "owner/repo"}, models.PullRequest{Num: 1}, cmp.Or(c.StatusName, "atlantis"), []string{"ignored"})
+			Equals(t, c.ExpRequests, requests)
+			if c.ExpErr != "" {
+				ErrContains(t, c.ExpErr, err)
+				return
+			}
+			Ok(t, err)
+			Equals(t, models.MergeableStatus{IsMergeable: c.ExpReason == "", Reason: c.ExpReason}, actMergeable)
 		})
 	}
 }
