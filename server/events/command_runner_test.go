@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/runatlantis/atlantis/server/core/boltdb"
+	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/core/db"
 	"github.com/runatlantis/atlantis/server/core/locking"
@@ -433,7 +434,7 @@ func TestRunCommentCommand_ForkPRDisabled(t *testing.T) {
 }
 
 func TestStateCommandRunner_RmFetchesPullStatus(t *testing.T) {
-	t.Log("state rm fetches the pull request's approval and mergeable status before building project commands, as import does, so requirement checks see real values")
+	t.Log("state rm fetches the pull request's approval and mergeable status, as import does, so requirement checks see real values")
 	setup(t)
 	modelPull := models.PullRequest{BaseRepo: testdata.GithubRepo, State: models.OpenPullState, Num: testdata.Pull.Num}
 	cmd := events.CommentCommand{Name: command.State, SubName: "rm"}
@@ -447,12 +448,16 @@ func TestStateCommandRunner_RmFetchesPullStatus(t *testing.T) {
 	}
 	expStatus := models.PullReqStatus{ApprovalStatus: models.ApprovalStatus{IsApproved: true}}
 	When(pullReqStatusFetcher.FetchPullStatus(Any[logging.SimpleLogging](), Eq(modelPull))).ThenReturn(expStatus, nil)
-	When(projectCommandBuilder.BuildStateRmCommands(Any[*command.Context](), Any[*events.CommentCommand]())).ThenReturn([]command.ProjectContext{}, nil)
+	When(projectCommandBuilder.BuildStateRmCommands(Any[*command.Context](), Any[*events.CommentCommand]())).ThenReturn([]command.ProjectContext{
+		{CommandName: command.State, SubCommand: "rm", ApplyRequirements: []string{raw.ApprovedRequirement}},
+	}, nil)
 
 	stateCommandRunner.Run(ctx, &cmd)
 
 	pullReqStatusFetcher.VerifyWasCalledOnce().FetchPullStatus(Any[logging.SimpleLogging](), Eq(modelPull))
 	Equals(t, expStatus, ctx.PullRequestStatus)
+	projectCtx := projectCommandRunner.VerifyWasCalledOnce().StateRm(Any[command.ProjectContext]()).GetCapturedArguments()
+	Equals(t, expStatus, projectCtx.PullReqStatus)
 }
 
 func TestRunCommentCommand_ForkPRDisabled_SilenceEnabled(t *testing.T) {

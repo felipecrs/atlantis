@@ -55,17 +55,6 @@ func (v *StateCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
 }
 
 func (v *StateCommandRunner) runRm(ctx *command.Context, cmd *CommentCommand) command.Result {
-	// Fetch the approved and mergeable status before building the project
-	// contexts, as import does, so the state rm requirement check sees the
-	// pull request's real state rather than the zero value.
-	var err error
-	ctx.PullRequestStatus, err = v.pullReqStatusFetcher.FetchPullStatus(ctx.Log, ctx.Pull)
-	if err != nil {
-		// Continue with approved and mergeable assumed false: a requirement
-		// that needs them then fails closed.
-		ctx.Log.Warn("unable to get pull request status: %s. Continuing with mergeable and approved assumed false", err)
-	}
-
 	projectCmds, err := v.prjCmdBuilder.BuildStateRmCommands(ctx, cmd)
 	if MarkCommandSkippedIfIgnoredTargetedDir(ctx, cmd.CommandName(), err) {
 		return command.Result{}
@@ -73,6 +62,7 @@ func (v *StateCommandRunner) runRm(ctx *command.Context, cmd *CommentCommand) co
 	if err != nil {
 		ctx.Log.Warn("Error %s", err)
 	}
+	PopulatePullReqStatus(ctx, v.pullReqStatusFetcher, projectCmds)
 	return runProjectCmds(projectCmds, v.prjCmdRunner.StateRm)
 }
 

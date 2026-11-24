@@ -23,6 +23,7 @@ import (
 	"github.com/gorilla/mux"
 	. "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/controllers"
+	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/drift"
 	driftmocks "github.com/runatlantis/atlantis/server/core/drift/mocks"
 	. "github.com/runatlantis/atlantis/server/core/locking/mocks"
@@ -1593,7 +1594,8 @@ func TestAPIController_ListLocks(t *testing.T) {
 }
 
 func TestAPIController_PlanFetchesPullReqStatus(t *testing.T) {
-	ac, _, _ := setup(t)
+	ac, projectCommandBuilder, _ := setup(t)
+	requirePullReqStatus(projectCommandBuilder)
 	fetcher := NewMockPullReqStatusFetcher()
 	When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).
 		ThenReturn(models.PullReqStatus{
@@ -1620,6 +1622,7 @@ func TestAPIController_PlanFetchesPullReqStatus(t *testing.T) {
 
 func TestAPIController_PlanSkipsPullReqStatusWhenNoPR(t *testing.T) {
 	ac, projectCommandBuilder, _ := setup(t)
+	requirePullReqStatus(projectCommandBuilder)
 	fetcher := NewMockPullReqStatusFetcher()
 	ac.PullReqStatusFetcher = fetcher
 
@@ -1645,6 +1648,7 @@ func TestAPIController_PlanSkipsPullReqStatusWhenNoPR(t *testing.T) {
 
 func TestAPIController_PlanContinuesWhenPullReqStatusFetchFails(t *testing.T) {
 	ac, projectCommandBuilder, projectCommandRunner := setup(t)
+	requirePullReqStatus(projectCommandBuilder)
 	fetcher := NewMockPullReqStatusFetcher()
 	When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).
 		ThenReturn(models.PullReqStatus{}, errors.New("api error"))
@@ -1668,23 +1672,15 @@ func TestAPIController_PlanContinuesWhenPullReqStatusFetchFails(t *testing.T) {
 	projectCommandRunner.VerifyWasCalled(Times(1)).Plan(Any[command.ProjectContext]())
 }
 
-func TestAPISetup_RefreshesPullRequestStatusAfterResolvingPRHead(t *testing.T) {
-	ac, projectCommandBuilder, _ := setup(t)
+func TestAPIController_PlanFetchesPullReqStatusAfterResolvingPRHead(t *testing.T) {
+	ac, projectCommandBuilder, projectCommandRunner := setup(t)
 	repoDir, headCommit := initAPIControllerGitRepo(t)
 	workingDir := ac.WorkingDir.(*MockWorkingDir)
 	When(workingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(events.DefaultWorkspace))).
 		ThenReturn(repoDir, nil)
+	requirePullReqStatus(projectCommandBuilder)
 	fetcher := NewMockPullReqStatusFetcher()
-	mockCall := When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]()))
-	mockCall = mockCall.Then(func(args []Param) ReturnValues {
-		pull := args[1].(models.PullRequest)
-		Equals(t, "main", pull.HeadCommit)
-		return ReturnValues{models.PullReqStatus{
-			ApprovalStatus:  models.ApprovalStatus{IsApproved: false},
-			MergeableStatus: models.MergeableStatus{IsMergeable: false},
-		}, nil}
-	})
-	mockCall.Then(func(args []Param) ReturnValues {
+	When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).Then(func(args []Param) ReturnValues {
 		pull := args[1].(models.PullRequest)
 		Equals(t, headCommit, pull.HeadCommit)
 		return ReturnValues{models.PullReqStatus{
@@ -1707,14 +1703,11 @@ func TestAPISetup_RefreshesPullRequestStatusAfterResolvingPRHead(t *testing.T) {
 	ac.Plan(w, req)
 	ResponseContains(t, w, http.StatusOK, "")
 
-	fetcher.VerifyWasCalled(Times(2)).FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
-	planCtx, _ := projectCommandBuilder.VerifyWasCalled(Times(1)).
-		BuildPlanCommands(Any[*command.Context](), Any[*events.CommentCommand]()).
-		GetCapturedArguments()
-	Equals(t, headCommit, planCtx.Pull.HeadCommit)
-	Assert(t, planCtx.PullRequestStatus.ApprovalStatus.IsApproved,
+	fetcher.VerifyWasCalled(Times(1)).FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
+	planCtx := projectCommandRunner.VerifyWasCalledOnce().Plan(Any[command.ProjectContext]()).GetCapturedArguments()
+	Assert(t, planCtx.PullReqStatus.ApprovalStatus.IsApproved,
 		"expected plan commands to use resolved-head approved status")
-	Assert(t, planCtx.PullRequestStatus.MergeableStatus.IsMergeable,
+	Assert(t, planCtx.PullReqStatus.MergeableStatus.IsMergeable,
 		"expected plan commands to use resolved-head mergeable status")
 }
 
@@ -2079,22 +2072,21 @@ func TestAPIApply_NonPRImmutableSHAAllowsApply(t *testing.T) {
 }
 
 func TestAPIApply_UsesResolvedHeadPullRequestStatusForPlanRequirements(t *testing.T) {
-	ac, projectCommandBuilder, _ := setup(t)
+	ac, projectCommandBuilder, projectCommandRunner := setup(t)
 	repoDir, headCommit := initAPIControllerGitRepo(t)
 	workingDir := ac.WorkingDir.(*MockWorkingDir)
 	When(workingDir.Clone(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(events.DefaultWorkspace))).
 		ThenReturn(repoDir, nil)
+	requirePullReqStatus(projectCommandBuilder)
 	fetcher := NewMockPullReqStatusFetcher()
-	mockCall := When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]()))
-	mockCall = mockCall.ThenReturn(models.PullReqStatus{}, nil)
-	mockCall = mockCall.ThenReturn(models.PullReqStatus{
-		ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
-		MergeableStatus: models.MergeableStatus{IsMergeable: true},
-	}, nil)
-	mockCall.ThenReturn(models.PullReqStatus{
-		ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
-		MergeableStatus: models.MergeableStatus{IsMergeable: true},
-	}, nil)
+	When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).Then(func(args []Param) ReturnValues {
+		pull := args[1].(models.PullRequest)
+		Equals(t, headCommit, pull.HeadCommit)
+		return ReturnValues{models.PullReqStatus{
+			ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
+			MergeableStatus: models.MergeableStatus{IsMergeable: true},
+		}, nil}
+	})
 	ac.PullReqStatusFetcher = fetcher
 
 	body, _ := json.Marshal(controllers.APIRequest{
@@ -2110,19 +2102,17 @@ func TestAPIApply_UsesResolvedHeadPullRequestStatusForPlanRequirements(t *testin
 	ac.Apply(w, req)
 	ResponseContains(t, w, http.StatusOK, "")
 
-	fetcher.VerifyWasCalled(Times(3)).FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
-	planCtx, _ := projectCommandBuilder.VerifyWasCalled(Times(1)).
-		BuildPlanCommands(Any[*command.Context](), Any[*events.CommentCommand]()).
-		GetCapturedArguments()
-	Equals(t, headCommit, planCtx.Pull.HeadCommit)
-	Assert(t, planCtx.PullRequestStatus.ApprovalStatus.IsApproved,
+	fetcher.VerifyWasCalled(Times(2)).FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
+	planCtx := projectCommandRunner.VerifyWasCalledOnce().Plan(Any[command.ProjectContext]()).GetCapturedArguments()
+	Assert(t, planCtx.PullReqStatus.ApprovalStatus.IsApproved,
 		"expected pre-apply plan to use resolved-head approved status")
-	Assert(t, planCtx.PullRequestStatus.MergeableStatus.IsMergeable,
+	Assert(t, planCtx.PullReqStatus.MergeableStatus.IsMergeable,
 		"expected pre-apply plan to use resolved-head mergeable status")
 }
 
 func TestAPIController_ApplyRefreshesPullReqStatusAfterPlan(t *testing.T) {
-	ac, projectCommandBuilder, _ := setup(t)
+	ac, projectCommandBuilder, projectCommandRunner := setup(t)
+	requirePullReqStatus(projectCommandBuilder)
 	fetcher := NewMockPullReqStatusFetcher()
 	mockCall := When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]()))
 	mockCall = mockCall.ThenReturn(models.PullReqStatus{
@@ -2149,17 +2139,16 @@ func TestAPIController_ApplyRefreshesPullReqStatusAfterPlan(t *testing.T) {
 	ResponseContains(t, w, http.StatusOK, "")
 
 	fetcher.VerifyWasCalled(Times(2)).FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
-	applyCtx, _ := projectCommandBuilder.VerifyWasCalled(Times(1)).
-		BuildApplyCommands(Any[*command.Context](), Any[*events.CommentCommand]()).
-		GetCapturedArguments()
-	Assert(t, applyCtx.PullRequestStatus.ApprovalStatus.IsApproved,
+	applyCtx := projectCommandRunner.VerifyWasCalledOnce().Apply(Any[command.ProjectContext]()).GetCapturedArguments()
+	Assert(t, applyCtx.PullReqStatus.ApprovalStatus.IsApproved,
 		"expected apply commands to use refreshed approved status")
-	Assert(t, applyCtx.PullRequestStatus.MergeableStatus.IsMergeable,
+	Assert(t, applyCtx.PullReqStatus.MergeableStatus.IsMergeable,
 		"expected apply commands to use refreshed mergeable status")
 }
 
 func TestAPIController_ApplyClearsPullReqStatusWhenPostPlanRefreshFails(t *testing.T) {
-	ac, projectCommandBuilder, _ := setup(t)
+	ac, projectCommandBuilder, projectCommandRunner := setup(t)
+	requirePullReqStatus(projectCommandBuilder)
 	fetcher := NewMockPullReqStatusFetcher()
 	mockCall := When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]()))
 	mockCall = mockCall.ThenReturn(models.PullReqStatus{
@@ -2183,13 +2172,149 @@ func TestAPIController_ApplyClearsPullReqStatusWhenPostPlanRefreshFails(t *testi
 	ResponseContains(t, w, http.StatusOK, "")
 
 	fetcher.VerifyWasCalled(Times(2)).FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
-	applyCtx, _ := projectCommandBuilder.VerifyWasCalled(Times(1)).
-		BuildApplyCommands(Any[*command.Context](), Any[*events.CommentCommand]()).
-		GetCapturedArguments()
-	Assert(t, !applyCtx.PullRequestStatus.ApprovalStatus.IsApproved,
-		"expected apply commands to clear stale approved status")
-	Assert(t, !applyCtx.PullRequestStatus.MergeableStatus.IsMergeable,
-		"expected apply commands to clear stale mergeable status")
+	applyCtx := projectCommandRunner.VerifyWasCalledOnce().Apply(Any[command.ProjectContext]()).GetCapturedArguments()
+	Equals(t, models.PullReqStatus{}, applyCtx.PullReqStatus)
+	for _, req := range []string{raw.ApprovedRequirement, raw.MergeableRequirement} {
+		applyCtx.ApplyRequirements = []string{req}
+		failure, err := (&events.DefaultCommandRequirementHandler{}).ValidateApplyProject("", applyCtx)
+		Ok(t, err)
+		Assert(t, failure != "", "expected apply to fail the %s requirement", req)
+	}
+}
+
+// requirePullReqStatus makes the built commands need the pull request status.
+// Like the real builder, it copies the status of the context.
+func requirePullReqStatus(projectCommandBuilder *MockProjectCommandBuilder) {
+	build := func(cmdName command.Name) func([]Param) ReturnValues {
+		return func(args []Param) ReturnValues {
+			reqs := []string{raw.ApprovedRequirement, raw.MergeableRequirement}
+			return ReturnValues{[]command.ProjectContext{{
+				CommandName:       cmdName,
+				PlanRequirements:  reqs,
+				ApplyRequirements: reqs,
+				PullReqStatus:     args[0].(*command.Context).PullRequestStatus,
+			}}, nil}
+		}
+	}
+	When(projectCommandBuilder.BuildPlanCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(build(command.Plan))
+	When(projectCommandBuilder.BuildApplyCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(build(command.Apply))
+}
+
+func TestAPIController_PullReqStatusFailsClosedWithoutFetcher(t *testing.T) {
+	ac, projectCommandBuilder, projectCommandRunner := setup(t)
+	requirePullReqStatus(projectCommandBuilder)
+
+	body, _ := json.Marshal(controllers.APIRequest{
+		Repository: "Repo",
+		Ref:        "main",
+		Type:       "Gitlab",
+		PR:         42,
+		Projects:   []string{"default"},
+	})
+	req, _ := http.NewRequest("POST", "", bytes.NewBuffer(body))
+	req.Header.Set(atlantisTokenHeader, atlantisToken)
+	w := httptest.NewRecorder()
+	ac.Apply(w, req)
+	ResponseContains(t, w, http.StatusOK, "")
+
+	applyCtx := projectCommandRunner.VerifyWasCalledOnce().Apply(Any[command.ProjectContext]()).GetCapturedArguments()
+	Equals(t, models.PullReqStatus{}, applyCtx.PullReqStatus)
+}
+
+func TestAPIController_PullReqStatusOrder(t *testing.T) {
+	satisfied := models.PullReqStatus{
+		ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
+		MergeableStatus: models.MergeableStatus{IsMergeable: true},
+	}
+	need := command.ProjectContext{
+		PlanRequirements:  []string{raw.MergeableRequirement},
+		ApplyRequirements: []string{raw.MergeableRequirement},
+	}
+	needPlan := command.ProjectContext{PlanRequirements: []string{raw.MergeableRequirement}}
+	needApply := command.ProjectContext{ApplyRequirements: []string{raw.MergeableRequirement}}
+
+	cases := []struct {
+		name  string
+		apply bool
+		// projectCtxs are the projects of each phase.
+		projectCtxs []command.ProjectContext
+		expOrder    string
+	}{
+		{"plan not needed", false, []command.ProjectContext{{}, {}}, "pending-plan plan plan"},
+		{"plan needed", false, []command.ProjectContext{{}, need}, "fetch pending-plan plan plan"},
+		{"plan with only apply requirements", false, []command.ProjectContext{needApply}, "pending-plan plan"},
+		{"apply not needed", true, []command.ProjectContext{{}, {}}, "pending-plan plan plan pending-apply apply apply"},
+		{"apply needed", true, []command.ProjectContext{{}, need}, "fetch pending-plan plan plan fetch pending-apply apply apply"},
+		{"apply needed by the plan phase only", true, []command.ProjectContext{needPlan}, "fetch pending-plan plan pending-apply apply"},
+		{"apply needed by the apply phase only", true, []command.ProjectContext{needApply}, "pending-plan plan fetch pending-apply apply"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ac, projectCommandBuilder, projectCommandRunner := setup(t)
+			var order []string
+			build := func(cmdName command.Name) func([]Param) ReturnValues {
+				return func(args []Param) ReturnValues {
+					var cmds []command.ProjectContext
+					for _, cmd := range c.projectCtxs {
+						cmd.CommandName = cmdName
+						cmd.PullReqStatus = args[0].(*command.Context).PullRequestStatus
+						cmds = append(cmds, cmd)
+					}
+					return ReturnValues{cmds, nil}
+				}
+			}
+			When(projectCommandBuilder.BuildPlanCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(build(command.Plan))
+			When(projectCommandBuilder.BuildApplyCommands(Any[*command.Context](), Any[*events.CommentCommand]())).Then(build(command.Apply))
+
+			// The status that the projects of the current phase must get.
+			var exp models.PullReqStatus
+			plans := 0
+			fetcher := NewMockPullReqStatusFetcher()
+			When(fetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).Then(func([]Param) ReturnValues {
+				order = append(order, "fetch")
+				exp = satisfied
+				return ReturnValues{satisfied, nil}
+			})
+			ac.PullReqStatusFetcher = fetcher
+			commitStatusUpdater := ac.CommitStatusUpdater.(*MockCommitStatusUpdater)
+			When(commitStatusUpdater.UpdateCombined(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest](), Eq(models.PendingCommitStatus), Any[command.Name]())).Then(func(args []Param) ReturnValues {
+				order = append(order, "pending-"+args[4].(command.Name).String())
+				return ReturnValues{nil}
+			})
+			When(projectCommandRunner.Plan(Any[command.ProjectContext]())).Then(func(args []Param) ReturnValues {
+				order = append(order, "plan")
+				Equals(t, exp, args[0].(command.ProjectContext).PullReqStatus)
+				if plans++; plans == len(c.projectCtxs) {
+					// The status of the plan phase must not reach apply.
+					exp = models.PullReqStatus{}
+				}
+				return ReturnValues{command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}}
+			})
+			When(projectCommandRunner.Apply(Any[command.ProjectContext]())).Then(func(args []Param) ReturnValues {
+				order = append(order, "apply")
+				Equals(t, exp, args[0].(command.ProjectContext).PullReqStatus)
+				return ReturnValues{command.ProjectCommandOutput{ApplySuccess: "success"}}
+			})
+
+			body, _ := json.Marshal(controllers.APIRequest{
+				Repository: "Repo",
+				Ref:        "main",
+				Type:       "Gitlab",
+				PR:         42,
+				Projects:   []string{"default"},
+			})
+			req, _ := http.NewRequest("POST", "", bytes.NewBuffer(body))
+			req.Header.Set(atlantisTokenHeader, atlantisToken)
+			w := httptest.NewRecorder()
+			if c.apply {
+				ac.Apply(w, req)
+			} else {
+				ac.Plan(w, req)
+			}
+			ResponseContains(t, w, http.StatusOK, "")
+			Equals(t, c.expOrder, strings.Join(order, " "))
+		})
+	}
 }
 
 func TestAPIController_ApplyUpdatesPullStatusBetweenSequentialProjects(t *testing.T) {

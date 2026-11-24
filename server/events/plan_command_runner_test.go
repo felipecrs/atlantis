@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-github/v88/github"
 	. "github.com/petergtz/pegomock/v4"
 	"github.com/runatlantis/atlantis/server/core/boltdb"
+	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
@@ -930,7 +931,10 @@ func TestPlanCommandRunner_AutoplanFetchesPullStatus(t *testing.T) {
 		}
 
 		When(pullReqStatusFetcher.FetchPullStatus(Any[logging.SimpleLogging](), Eq(modelPull))).ThenReturn(expectedStatus, nil)
-		When(projectCommandBuilder.BuildAutoplanCommands(ctx)).ThenReturn([]command.ProjectContext{}, nil)
+		When(projectCommandBuilder.BuildAutoplanCommands(ctx)).ThenReturn([]command.ProjectContext{
+			{CommandName: command.Plan, PlanRequirements: []string{raw.MergeableRequirement}},
+		}, nil)
+		When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
 
 		cmd := &events.CommentCommand{Name: command.Plan}
 		planCommandRunner.Run(ctx, cmd)
@@ -969,7 +973,7 @@ func TestPlanCommandRunner_AutoplanFetchesPullStatus(t *testing.T) {
 
 		When(pullReqStatusFetcher.FetchPullStatus(Any[logging.SimpleLogging](), Eq(modelPull))).ThenReturn(models.PullReqStatus{}, errors.New("api error"))
 		When(projectCommandBuilder.BuildAutoplanCommands(ctx)).ThenReturn([]command.ProjectContext{
-			{CommandName: command.Plan},
+			{CommandName: command.Plan, PlanRequirements: []string{raw.MergeableRequirement}},
 		}, nil)
 		When(projectCommandRunner.Plan(Any[command.ProjectContext]())).ThenReturn(command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}})
 

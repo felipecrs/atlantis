@@ -5,12 +5,14 @@ package events
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
 	"github.com/runatlantis/atlantis/server/events/command"
 	"github.com/runatlantis/atlantis/server/events/models"
+	"github.com/runatlantis/atlantis/server/events/vcs"
 )
 
 //go:generate go tool pegomock generate --package mocks -o mocks/mock_command_requirement_handler.go CommandRequirementHandler
@@ -97,6 +99,60 @@ func stateRmRequirements(ctx command.ProjectContext) []string {
 		}
 	}
 	return reqs
+}
+
+// PopulatePullReqStatus fetches the approved and mergeable status of the pull
+// request if any of cmds needs it and sets it on ctx and on every cmd.
+//
+// It must be called before Atlantis sets a pending commit status, because that
+// changes the mergeability of pull requests that require the Atlantis statuses
+// to pass, and before approvals are discarded.
+//
+// When the status isn't needed or can't be fetched, approved and mergeable are
+// false, so a requirement that relies on them fails closed.
+func PopulatePullReqStatus(ctx *command.Context, fetcher vcs.PullReqStatusFetcher, cmds []command.ProjectContext) {
+	var status models.PullReqStatus
+	if slices.ContainsFunc(cmds, needsPullReqStatus) {
+		var err error
+		status, err = fetcher.FetchPullStatus(ctx.Log, ctx.Pull)
+		if err != nil {
+			// Continue, because not all of the commands may need the status.
+			status = models.PullReqStatus{}
+			ctx.Log.Warn("unable to get pull request status: %s. Continuing with mergeable and approved assumed false", err)
+		}
+	}
+	ctx.PullRequestStatus = status
+	for i := range cmds {
+		cmds[i].PullReqStatus = status
+	}
+}
+
+// needsPullReqStatus reports whether running cmd reads its PullReqStatus, either
+// to evaluate a requirement or to set the ATLANTIS_PR_* environment variables.
+func needsPullReqStatus(cmd command.ProjectContext) bool {
+	var reqs []string
+	var steps []valid.Step
+	switch cmd.CommandName {
+	case command.Plan:
+		reqs, steps = cmd.PlanRequirements, cmd.Steps
+	case command.Apply:
+		reqs, steps = cmd.ApplyRequirements, cmd.Steps
+	// The environment variables are only set for plan and apply, so the steps
+	// of other commands don't matter.
+	case command.Import:
+		reqs = cmd.ImportRequirements
+	case command.State:
+		reqs = stateRmRequirements(cmd)
+	case command.PolicyCheck:
+		return false
+	default:
+		return true
+	}
+	return slices.Contains(reqs, raw.ApprovedRequirement) ||
+		slices.Contains(reqs, raw.MergeableRequirement) ||
+		hasStepNamed(steps, raw.RunStepName) ||
+		hasStepNamed(steps, raw.EnvStepName) ||
+		hasStepNamed(steps, raw.MultiEnvStepName)
 }
 
 func (a *DefaultCommandRequirementHandler) validateCommandRequirement(repoDir string, ctx command.ProjectContext, cmd command.Name, requirements []string) (failure string, err error) {
