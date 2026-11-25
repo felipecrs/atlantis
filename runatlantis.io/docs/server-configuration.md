@@ -366,7 +366,7 @@ atlantis server --bitbucket-base-url="http://bitbucket.corp:7990/basepath"
 ATLANTIS_BITBUCKET_BASE_URL="http://bitbucket.corp:7990/basepath"
 ```
 
-Base URL of Bitbucket Server (aka Stash) installation. Must include
+Base URL of Bitbucket Server installation. Must include
 `http://` or `https://`. If using Bitbucket Cloud (bitbucket.org), do not set. Defaults to
 `https://api.bitbucket.org`.
 
@@ -378,7 +378,7 @@ atlantis server --bitbucket-token="token"
 ATLANTIS_BITBUCKET_TOKEN="token"
 ```
 
-Bitbucket app password of API user.
+API token or app password of the API user for Bitbucket Cloud, or HTTP access token for Bitbucket Server.
 
 ### `--bitbucket-user`
 
@@ -1105,9 +1105,9 @@ ATLANTIS_HIDE_PREV_PLAN_COMMENTS=true
 ```
 
 Hide previous plan comments to declutter PRs. This is only supported in
-GitHub and GitLab and Bitbucket currently and is not enabled by default.
+GitHub, GitLab and Bitbucket Cloud currently and is not enabled by default.
 
-For Bitbucket, the comments are deleted rather than hidden as Bitbucket does not support hiding comments.
+For Bitbucket Cloud, the comments are deleted rather than hidden as it does not support hiding comments.
 
 For GitHub, ensure the `--gh-user` is set appropriately or comments will not be hidden.
 
