@@ -220,7 +220,7 @@ including the pull request being a draft.
 ::: warning Behavior change
 Bitbucket Cloud [ignores stopped builds](https://jira.atlassian.com/browse/BCLOUD-23389), so anyone who can stop a
 build can bypass its builds merge checks. Previously, Atlantis ignored them too. Now, if the repository enforces
-those checks, a stopped build makes the pull request not mergeable until it's rerun and passes, even though Bitbucket
+the check for no failed builds, a stopped build makes the pull request not mergeable until it's rerun and passes, even though Bitbucket
 Cloud still allows the merge. Make sure your CI doesn't report skipped jobs as stopped, since rerunning those may not help.
 :::
 
