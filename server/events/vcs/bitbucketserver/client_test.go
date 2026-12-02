@@ -145,11 +145,11 @@ func TestClient_GetModifiedFilesPagination(t *testing.T) {
 	Equals(t, []string{"file1.txt", "file2.txt", "file3.txt"}, files)
 }
 
-// pullRequestJSON returns the pull request in testdata, as a draft or not.
 // latestCommit is the last commit of the pull request in
 // testdata/pull-request.json.
 const latestCommit = "bdcaa224f4b65edb853a689404ef79cf47d8cdda"
 
+// pullRequestJSON returns the pull request in testdata, as a draft or not.
 func pullRequestJSON(t *testing.T, draft bool) []byte {
 	pull, err := os.ReadFile(filepath.Join("testdata", "pull-request.json"))
 	Ok(t, err)
@@ -271,107 +271,113 @@ func TestClient_PullIsMergeableBuilds(t *testing.T) {
 		unknown    bool
 		draft      bool
 		required   int
-		pages      []string
+		statuses   string
+		notLast    bool
 		exp        models.MergeableStatus
 	}{
 		"own apply failed": {
 			vetoes: failedVeto, required: 1,
-			pages: []string{`{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:   mergeable,
+			statuses: `{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      mergeable,
 		},
 		"own project apply failed": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "atlantis/apply: p1", "state": "FAILED"}`},
-			exp:    mergeable,
+			vetoes:   failedVeto,
+			statuses: `{"key": "atlantis/apply: p1", "state": "FAILED"}`,
+			exp:      mergeable,
 		},
 		"own apply in progress": {
-			vetoes: inProgressVeto,
-			pages:  []string{`{"key": "atlantis/apply", "state": "INPROGRESS"}`},
-			exp:    mergeable,
+			vetoes:   inProgressVeto,
+			statuses: `{"key": "atlantis/apply", "state": "INPROGRESS"}`,
+			exp:      mergeable,
 		},
 		"ignored services": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "other/plan", "state": "FAILED"}, {"key": "another/apply", "state": "INPROGRESS"}`},
-			exp:    mergeable,
+			vetoes:   failedVeto,
+			statuses: `{"key": "other/plan", "state": "FAILED"}, {"key": "another/apply", "state": "INPROGRESS"}`,
+			exp:      mergeable,
 		},
 		"not an ignored service": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "others/apply", "state": "FAILED"}`},
-			exp:    blocked,
+			vetoes:   failedVeto,
+			statuses: `{"key": "others/apply", "state": "FAILED"}`,
+			exp:      blocked,
 		},
 		"own plan failed": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "atlantis/plan", "state": "FAILED"}, {"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:    blocked,
+			vetoes:   failedVeto,
+			statuses: `{"key": "atlantis/plan", "state": "FAILED"}, {"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      blocked,
 		},
 		"other build failed": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "atlantis/apply", "state": "FAILED"}, {"key": "ci", "state": "FAILED"}`},
-			exp:    blocked,
+			vetoes:   failedVeto,
+			statuses: `{"key": "atlantis/apply", "state": "FAILED"}, {"key": "ci", "state": "FAILED"}`,
+			exp:      blocked,
 		},
 		"other build cancelled": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "atlantis/apply", "state": "FAILED"}, {"key": "ci", "state": "CANCELLED"}`},
-			exp:    blocked,
+			vetoes:   failedVeto,
+			statuses: `{"key": "atlantis/apply", "state": "FAILED"}, {"key": "ci", "state": "CANCELLED"}`,
+			exp:      blocked,
 		},
-		"other build failed in the second page": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "atlantis/apply", "state": "FAILED"}`, `{"key": "ci", "state": "FAILED"}`},
-			exp:    blocked,
+		"more statuses in another page": {
+			vetoes: failedVeto, notLast: true,
+			statuses: `{"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      blocked,
 		},
-		"successful build in the second page": {
-			vetoes: failedVeto, required: 1,
-			pages: []string{`{"key": "atlantis/apply", "state": "FAILED"}`, `{"key": "ci", "state": "SUCCESSFUL"}`},
-			exp:   mergeable,
+		"too many statuses to tell": {
+			vetoes:   failedVeto,
+			statuses: strings.TrimSuffix(strings.Repeat(`{"key": "atlantis/apply", "state": "FAILED"},`, 100), ","),
+			exp:      blocked,
+		},
+		"almost too many statuses": {
+			vetoes:   failedVeto,
+			statuses: strings.TrimSuffix(strings.Repeat(`{"key": "atlantis/apply", "state": "FAILED"},`, 99), ","),
+			exp:      mergeable,
 		},
 		"successful build missing": {
 			vetoes: failedVeto, required: 2,
-			pages: []string{`{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:   blocked,
+			statuses: `{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      blocked,
 		},
 		"own applies don't count as successful builds": {
 			vetoes: failedVeto, required: 2,
-			pages: []string{`{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "atlantis/apply: p1", "state": "SUCCESSFUL"}, {"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:   blocked,
+			statuses: `{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "atlantis/apply: p1", "state": "SUCCESSFUL"}, {"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      blocked,
 		},
 		"no unsuccessful builds": {
-			vetoes: failedVeto,
-			pages:  []string{`{"key": "ci", "state": "SUCCESSFUL"}`},
-			exp:    blocked,
+			vetoes:   failedVeto,
+			statuses: `{"key": "ci", "state": "SUCCESSFUL"}`,
+			exp:      blocked,
 		},
 		"veto saying that builds are missing": {
 			vetoes: missingVeto,
 			exp:    blocked,
 		},
 		"other veto too": {
-			vetoes: failedVeto + "," + otherVeto,
-			pages:  []string{`{"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:    models.MergeableStatus{Reason: "Other"},
+			vetoes:   failedVeto + "," + otherVeto,
+			statuses: `{"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      models.MergeableStatus{Reason: "Other"},
 		},
 		"draft too": {
 			vetoes: failedVeto, draft: true,
-			pages: []string{`{"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:   models.MergeableStatus{Reason: "Is a draft"},
+			statuses: `{"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      models.MergeableStatus{Reason: "Is a draft"},
 		},
 		"conflicts too": {
 			vetoes: failedVeto, conflicted: true,
-			pages: []string{`{"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:   models.MergeableStatus{Reason: "Has conflicts"},
+			statuses: `{"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      models.MergeableStatus{Reason: "Has conflicts"},
 		},
 		"unknown conflicts too": {
 			vetoes: failedVeto, unknown: true,
-			pages: []string{`{"key": "atlantis/apply", "state": "FAILED"}`},
-			exp:   models.MergeableStatus{Reason: "May have conflicts"},
+			statuses: `{"key": "atlantis/apply", "state": "FAILED"}`,
+			exp:      models.MergeableStatus{Reason: "May have conflicts"},
 		},
 		"own apply failed and in progress": {
-			vetoes: failedVeto + "," + inProgressVeto,
-			pages:  []string{`{"key": "atlantis/apply: p1", "state": "FAILED"}, {"key": "atlantis/apply: p2", "state": "INPROGRESS"}`},
-			exp:    mergeable,
+			vetoes:   failedVeto + "," + inProgressVeto,
+			statuses: `{"key": "atlantis/apply: p1", "state": "FAILED"}, {"key": "atlantis/apply: p2", "state": "INPROGRESS"}`,
+			exp:      mergeable,
 		},
 		"other build failed and in progress": {
-			vetoes: failedVeto + "," + inProgressVeto,
-			pages:  []string{`{"key": "ci", "state": "FAILED"}, {"key": "ci2", "state": "INPROGRESS"}`},
-			exp:    blocked,
+			vetoes:   failedVeto + "," + inProgressVeto,
+			statuses: `{"key": "ci", "state": "FAILED"}, {"key": "ci2", "state": "INPROGRESS"}`,
+			exp:      blocked,
 		},
 	}
 
@@ -381,13 +387,12 @@ func TestClient_PullIsMergeableBuilds(t *testing.T) {
 			testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				Equals(t, "en", r.Header.Get("Accept-Language"))
 				requests[r.RequestURI]++
-				for i, page := range c.pages {
-					if r.RequestURI == fmt.Sprintf("/rest/build-status/1.0/commits/%s?start=%d", latestCommit, i) {
-						fmt.Fprintf(w, `{"values": [%s], "isLastPage": %t, "nextPageStart": %d}`, page, i == len(c.pages)-1, i+1) // nolint: errcheck
-						return
-					}
-				}
 				switch r.RequestURI {
+				case "/rest/build-status/1.0/commits/" + latestCommit + "?limit=100":
+					if c.statuses == "" {
+						t.Errorf("got unexpected request for the statuses")
+					}
+					fmt.Fprintf(w, `{"values": [%s], "isLastPage": %t}`, c.statuses, !c.notLast) // nolint: errcheck
 				case "/rest/api/1.0/projects/ow/repos/repo/pull-requests/1/merge":
 					fmt.Fprintf(w, `{"canMerge": false, "conflicted": %t, "outcome": %q, "vetoes": [%s]}`, c.conflicted, map[bool]string{true: "UNKNOWN"}[c.unknown], c.vetoes) // nolint: errcheck
 				case "/rest/api/1.0/projects/ow/repos/repo/pull-requests/1":
@@ -437,7 +442,6 @@ func TestClient_PullIsMergeableBuildsErrors(t *testing.T) {
 		"missing pull request state": {pull: "{}", expErr: "was missing fields"},
 		"statuses not found":         {statuses: "-", expErr: "unexpected status code: 404"},
 		"missing status state":       {statuses: `{"values": [{"key": "a"}], "isLastPage": true}`, expErr: "was missing fields"},
-		"missing next page":          {statuses: `{"values": [], "isLastPage": false}`, expErr: "was missing nextPageStart"},
 		"invalid statuses":           {statuses: `[`, expErr: "parsing response"},
 		"settings not found":         {settings: "-", expErr: "unexpected status code: 404"},
 		"missing minimum":            {settings: `{}`, expErr: "was missing fields"},
@@ -454,7 +458,7 @@ func TestClient_PullIsMergeableBuildsErrors(t *testing.T) {
 					body = cmp.Or(c.pull, string(pullRequestJSON(t, false)))
 				case "/rest/api/1.0/projects/ow/repos/repo/settings/pull-requests":
 					body = cmp.Or(c.settings, `{"requiredSuccessfulBuilds": 0}`)
-				case "/rest/build-status/1.0/commits/" + latestCommit + "?start=0":
+				case "/rest/build-status/1.0/commits/" + latestCommit + "?limit=100":
 					body = cmp.Or(c.statuses, `{"values": [{"key": "atlantis/apply", "state": "FAILED"}], "isLastPage": true}`)
 				}
 				if body == "" || body == "-" {

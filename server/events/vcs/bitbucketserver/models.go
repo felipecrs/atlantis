@@ -102,6 +102,5 @@ type CommitStatuses struct {
 		Key   *string `json:"key,omitempty" validate:"required"`
 		State *string `json:"state,omitempty" validate:"required"`
 	} `json:"values,omitempty" validate:"required,dive"`
-	NextPageStart *int  `json:"nextPageStart,omitempty"`
-	IsLastPage    *bool `json:"isLastPage,omitempty" validate:"required"`
+	IsLastPage *bool `json:"isLastPage,omitempty" validate:"required"`
 }

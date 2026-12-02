@@ -315,55 +315,51 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	}, nil
 }
 
+// maxBuildStatuses is how many build statuses Bitbucket returns for a commit at
+// most. It leaves the older ones out.
+const maxBuildStatuses = 100
+
 // onlyIgnoredStatusesUnsuccessful returns true if there are unsuccessful commit
 // statuses in the commit, all of them are either our apply statuses or from the
 // ignored Atlantis services, and the minimum of successful builds is met without
 // our apply statuses.
 func (b *Client) onlyIgnoredStatusesUnsuccessful(projectKey string, repo models.Repo, commit string, vcsstatusname string, ignoreVCSStatusNames []string) (bool, error) {
+	resp, err := b.makeRequest("GET", fmt.Sprintf("%s/rest/build-status/1.0/commits/%s?limit=%d", b.BaseURL, commit, maxBuildStatuses), nil)
+	if err != nil {
+		return false, err
+	}
+	var statuses CommitStatuses
+	if err := json.Unmarshal(resp, &statuses); err != nil {
+		return false, fmt.Errorf("parsing response %q: %w", string(resp), err)
+	}
+	if err := validator.New().Struct(statuses); err != nil {
+		return false, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
+	}
+	// If there may be more, we can't tell what they are.
+	if !*statuses.IsLastPage || len(statuses.Values) >= maxBuildStatuses {
+		return false, nil
+	}
 	applyPrefix := fmt.Sprintf("%s/%s", vcsstatusname, command.Apply.String())
 	found := false
 	successful := 0
-	nextPageStart := 0
-	// We'll only loop 1000 times as a safety measure.
-	maxLoops := 1000
-	for range maxLoops {
-		resp, err := b.makeRequest("GET", fmt.Sprintf("%s/rest/build-status/1.0/commits/%s?start=%d", b.BaseURL, commit, nextPageStart), nil)
-		if err != nil {
-			return false, err
-		}
-		var statuses CommitStatuses
-		if err := json.Unmarshal(resp, &statuses); err != nil {
-			return false, fmt.Errorf("parsing response %q: %w", string(resp), err)
-		}
-		if err := validator.New().Struct(statuses); err != nil {
-			return false, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
-		}
-		for _, status := range statuses.Values {
-			statusName, _, _ := strings.Cut(*status.Key, "/")
-			ownApply := strings.HasPrefix(*status.Key, applyPrefix)
-			switch {
-			case *status.State == "SUCCESSFUL":
-				if !ownApply {
-					successful++
-				}
-			case ownApply || slices.Contains(ignoreVCSStatusNames, statusName):
-				found = true
-			default:
-				return false, nil
+	for _, status := range statuses.Values {
+		statusName, _, _ := strings.Cut(*status.Key, "/")
+		ownApply := strings.HasPrefix(*status.Key, applyPrefix)
+		switch {
+		case *status.State == "SUCCESSFUL":
+			if !ownApply {
+				successful++
 			}
+		case ownApply || slices.Contains(ignoreVCSStatusNames, statusName):
+			found = true
+		default:
+			return false, nil
 		}
-		if *statuses.IsLastPage {
-			if !found {
-				return false, nil
-			}
-			return b.minimumSuccessfulBuildsMet(projectKey, repo, successful)
-		}
-		if statuses.NextPageStart == nil {
-			return false, fmt.Errorf("response %q was missing nextPageStart", string(resp))
-		}
-		nextPageStart = *statuses.NextPageStart
 	}
-	return false, nil
+	if !found {
+		return false, nil
+	}
+	return b.minimumSuccessfulBuildsMet(projectKey, repo, successful)
 }
 
 // minimumSuccessfulBuildsMet returns true if successful builds are enough for the
