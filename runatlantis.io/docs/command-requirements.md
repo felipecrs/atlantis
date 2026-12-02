@@ -218,17 +218,22 @@ including the pull request being a draft.
 :::
 
 ::: warning Behavior change
-Bitbucket Cloud [ignores stopped builds](https://jira.atlassian.com/browse/BCLOUD-23389), so anyone can bypass its
-builds merge checks by cancelling a build. Previously, Atlantis ignored them too. Now, if the repository enforces
-those checks, a stopped build prevents the apply until it's rerun and passes, even though Bitbucket Cloud still allows
-the merge. Make sure your CI doesn't report skipped jobs as stopped, since rerunning those may not help.
+Bitbucket Cloud [ignores stopped builds](https://jira.atlassian.com/browse/BCLOUD-23389), so anyone who can stop a
+build can bypass its builds merge checks. Previously, Atlantis ignored them too. Now, if the repository enforces
+those checks, a stopped build makes the pull request not mergeable until it's rerun and passes, even though Bitbucket
+Cloud still allows the merge. Make sure your CI doesn't report skipped jobs as stopped, since rerunning those may not help.
 :::
 
 ::: warning
 
-* Bitbucket Cloud counts the Atlantis commit statuses as builds. Atlantis ignores failed and
-  in progress builds if they are all from `atlantis apply`, so Bitbucket Cloud may still
-  prevent the merge until the apply succeeds.
+* Bitbucket Cloud counts the Atlantis commit statuses as builds. Atlantis ignores the failed
+  builds check if all the failed and stopped builds are from `atlantis apply`, and the in progress
+  builds check if all the in progress builds are, so Bitbucket Cloud may still prevent the merge
+  until the apply succeeds.
+* Atlantis doesn't ignore the minimum successful builds check. If the repository requires so many
+  successful builds that the one from `atlantis apply` is needed to reach the minimum, the pull
+  request can't be mergeable before it's applied. Lower the minimum, so that it can be reached
+  without it.
 * If you run multiple Atlantis servers against the repository, use
   [`--ignore-vcs-status-names`](server-configuration.md#ignore-vcs-status-names) so that they
   don't prevent each other from applying.
