@@ -378,7 +378,7 @@ atlantis server --bitbucket-token="token"
 ATLANTIS_BITBUCKET_TOKEN="token"
 ```
 
-API token or app password of the API user for Bitbucket Cloud, or HTTP access token for Bitbucket Server.
+API token of the API user for Bitbucket Cloud, or HTTP access token for Bitbucket Server.
 
 ### `--bitbucket-user`
 
@@ -1105,7 +1105,7 @@ ATLANTIS_HIDE_PREV_PLAN_COMMENTS=true
 ```
 
 Hide previous plan comments to declutter PRs. This is only supported in
-GitHub, GitLab and Bitbucket Cloud currently and is not enabled by default.
+GitHub, GitLab, Gitea and Bitbucket Cloud currently and is not enabled by default.
 
 For Bitbucket Cloud, the comments are deleted rather than hidden as it does not support hiding comments.
 
