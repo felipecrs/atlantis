@@ -333,7 +333,7 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	}
 	if len(buildBlockers) > 0 || failedBuildsRequired {
 		// Our own apply statuses must not prevent us from applying again.
-		onlyIgnored, stopped, err := b.onlyIgnoredStatusesUnsuccessful(repo, pull, vcsstatusname, ignoreVCSStatusNames)
+		onlyIgnored, stopped, err := b.onlyIgnoredStatusesUnsuccessful(logger, repo, pull, vcsstatusname, ignoreVCSStatusNames)
 		if err != nil {
 			return models.MergeableStatus{}, err
 		}
@@ -360,16 +360,21 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 }
 
 // onlyIgnoredStatusesUnsuccessful returns true if there are unsuccessful commit
-// statuses in the pull request and all of them are either our apply statuses or
-// from the ignored Atlantis services. It also returns whether any of the others
-// is stopped.
-func (b *Client) onlyIgnoredStatusesUnsuccessful(repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (onlyIgnored bool, stopped bool, err error) {
+// statuses in the last commit of the pull request and all of them are either our
+// apply statuses or from the ignored Atlantis services. It also returns whether
+// any of the others is stopped.
+func (b *Client) onlyIgnoredStatusesUnsuccessful(logger logging.SimpleLogging, repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (onlyIgnored bool, stopped bool, err error) {
+	// The builds merge checks only count the last commit, which may be newer
+	// than pull.HeadCommit, while the pull request statuses include the earlier
+	// commits.
+	head, err := b.GetPullRequestHeadCommit(logger, repo, pull)
+	if err != nil {
+		return false, false, err
+	}
 	// The key may have been truncated by UpdateStatus.
 	applyPrefix := fmt.Sprintf("%.*s", truncatedStatusKeyLength, fmt.Sprintf("%s/%s", vcsstatusname, command.Apply.String()))
 	found, others := false, false
-	// Bitbucket's builds merge checks only count the last commit, while the pull
-	// request statuses include the earlier ones.
-	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/commit/%s/statuses?pagelen=100", b.BaseURL, repo.FullName, pull.HeadCommit)
+	nextPageURL := fmt.Sprintf("%s/2.0/repositories/%s/commit/%s/statuses?pagelen=100", b.BaseURL, repo.FullName, head)
 	// We'll only loop 1000 times as a safety measure.
 	maxLoops := 1000
 	for range maxLoops {

@@ -23,8 +23,19 @@ import (
 const (
 	diffstatURL     = "/2.0/repositories/owner/repo/pullrequests/1/diffstat"
 	mergeabilityURL = "/2.0/repositories/owner/repo/pullrequests/1/mergeability/checks"
-	statusesURL     = "/2.0/repositories/owner/repo/commit/sha/statuses?pagelen=100"
+	pullURL         = "/2.0/repositories/owner/repo/pullrequests/1"
+	// The last commit of the pull request in testdata/pull-approved.json.
+	statusesURL = "/2.0/repositories/owner/repo/commit/75d1e7c57cd9/statuses?pagelen=100"
 )
+
+// writePull responds with a pull request whose last commit is the one in
+// statusesURL.
+func writePull(t *testing.T, w http.ResponseWriter) {
+	t.Helper()
+	pull, err := os.ReadFile(filepath.Join("testdata", "pull-approved.json"))
+	Ok(t, err)
+	w.Write(pull) // nolint: errcheck
+}
 
 // Should follow pagination properly.
 func TestClient_GetModifiedFilesPagination(t *testing.T) {
@@ -524,6 +535,8 @@ func TestClient_PullIsMergeable(t *testing.T) {
 					}
 					w.Write([]byte(c.Checks)) // nolint: errcheck
 					return
+				case pullURL:
+					writePull(t, w)
 				case statusesURL:
 					w.Write([]byte(c.Statuses)) // nolint: errcheck
 					return
@@ -592,6 +605,8 @@ func TestClient_PullIsMergeableTruncatedStatuses(t *testing.T) {
 					statuses = append(statuses, string(body))
 				case mergeabilityURL:
 					w.Write([]byte(`{"values": [{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}}]}`)) // nolint: errcheck
+				case pullURL:
+					writePull(t, w)
 				case statusesURL:
 					fmt.Fprintf(w, `{"values": [%s]}`, strings.Join(statuses, ",")) // nolint: errcheck
 				default:
@@ -646,6 +661,8 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 				switch r.RequestURI {
 				case mergeabilityURL:
 					w.Write([]byte(`{"values": [{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}}]}`)) // nolint: errcheck
+				case pullURL:
+					writePull(t, w)
 				case statusesURL:
 					fmt.Fprintf(w, `{"values": [{"key": "atlantis/apply", "state": "FAILED"}], "next": "%s%s&page=2"}`, nextOrigin, statusesURL) // nolint: errcheck
 				case statusesURL + "&page=2":
@@ -841,6 +858,8 @@ func TestClient_PullIsMergeableStoppedBuilds(t *testing.T) {
 				switch r.URL.Path {
 				case mergeabilityURL:
 					fmt.Fprintf(w, `{"values": [%s]}`, strings.Join(c.Checks, ",")) // nolint: errcheck
+				case pullURL:
+					writePull(t, w)
 				case strings.TrimSuffix(statusesURL, "?pagelen=100"):
 					requests++
 					if c.HTTPStatus != 0 {
