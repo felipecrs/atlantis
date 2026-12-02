@@ -70,6 +70,10 @@ func TestNeedsPullReqStatus(t *testing.T) {
 			}
 			check("step "+step, cmd, needed && (cmdName == command.Plan || cmdName == command.Apply))
 		}
+		check("env step with a value", command.ProjectContext{
+			CommandName: cmdName,
+			Steps:       []valid.Step{{StepName: raw.EnvStepName, EnvVarName: "A", EnvVarValue: "b"}},
+		}, false)
 	}
 	// When in doubt, fetch.
 	check("unknown command", command.ProjectContext{CommandName: command.Version}, true)

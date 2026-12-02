@@ -118,7 +118,7 @@ func PopulatePullReqStatus(ctx *command.Context, fetcher vcs.PullReqStatusFetche
 		status, err = fetcher.FetchPullStatus(ctx.Log, ctx.Pull)
 		if err != nil {
 			// Continue, because not all of the commands may need the status.
-			ctx.Log.Warn("unable to get pull request status: %s. Continuing with mergeable and approved assumed false", err)
+			ctx.Log.Warn("unable to get pull request status, continuing without it: %s", err)
 		}
 	}
 	ctx.PullRequestStatus = status
@@ -151,8 +151,9 @@ func needsPullReqStatus(cmd command.ProjectContext) bool {
 	return slices.Contains(reqs, raw.ApprovedRequirement) ||
 		slices.Contains(reqs, raw.MergeableRequirement) ||
 		hasStepNamed(steps, raw.RunStepName) ||
-		hasStepNamed(steps, raw.EnvStepName) ||
-		hasStepNamed(steps, raw.MultiEnvStepName)
+		hasStepNamed(steps, raw.MultiEnvStepName) ||
+		// Only the env steps without a value run a command.
+		slices.ContainsFunc(steps, func(step valid.Step) bool { return step.StepName == raw.EnvStepName && step.EnvVarValue == "" })
 }
 
 func (a *DefaultCommandRequirementHandler) validateCommandRequirement(repoDir string, ctx command.ProjectContext, cmd command.Name, requirements []string) (failure string, err error) {
