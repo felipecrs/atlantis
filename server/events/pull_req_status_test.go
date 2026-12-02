@@ -103,7 +103,7 @@ func (c pullReqStatusCase) run(t *testing.T, opts pullReqStatusOptions) (string,
 		tc.parallelPoolSize = 3
 		tc.discardApprovalOnPlan = true
 		if opts.livePull.HeadCommit != "" {
-			tc.livePullHeadFetcher = staticLivePullHeadFetcher{opts.livePull}
+			tc.livePullHeadFetcher = fakeLivePullHeadFetcher{head: opts.livePull.HeadCommit, base: opts.livePull.BaseBranch}
 		}
 	})
 	logger := logging.NewNoopLogger(t)
@@ -150,7 +150,10 @@ func (c pullReqStatusCase) run(t *testing.T, opts pullReqStatusOptions) (string,
 	When(pullReqStatusFetcher.FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())).Then(func(args []Param) ReturnValues {
 		record("fetch")
 		fetchedFor = args[1].(models.PullRequest)
-		return ReturnValues{satisfiedPullReqStatus, opts.fetchErr}
+		if opts.fetchErr != nil {
+			return ReturnValues{models.PullReqStatus{}, opts.fetchErr}
+		}
+		return ReturnValues{satisfiedPullReqStatus, nil}
 	})
 	When(vcsClient.DiscardReviews(Any[logging.SimpleLogging](), Any[models.Repo](), Any[models.PullRequest]())).Then(func([]Param) ReturnValues {
 		record("discard")
@@ -194,18 +197,6 @@ func (c pullReqStatusCase) run(t *testing.T, opts pullReqStatusOptions) (string,
 		stateCommandRunner.Run(ctx, &c.cmd)
 	}
 	return strings.Join(order, " "), ran, fetchedFor
-}
-
-type staticLivePullHeadFetcher struct {
-	pull models.PullRequest
-}
-
-func (f staticLivePullHeadFetcher) GetLivePullHead(command.ProjectContext) (string, error) {
-	return f.pull.HeadCommit, nil
-}
-
-func (f staticLivePullHeadFetcher) GetLivePullIdentity(command.ProjectContext) (models.PullRequest, error) {
-	return f.pull, nil
 }
 
 func withRequirements(reqs ...string) func(*command.ProjectContext) {

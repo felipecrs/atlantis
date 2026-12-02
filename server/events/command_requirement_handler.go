@@ -108,8 +108,9 @@ func stateRmRequirements(ctx command.ProjectContext) []string {
 // changes the mergeability of pull requests that require the Atlantis statuses
 // to pass, and before approvals are discarded.
 //
-// When the status isn't needed or can't be fetched, approved and mergeable are
-// false, so a requirement that relies on them fails closed.
+// When the status isn't needed, approved and mergeable are false, so a
+// requirement that relies on them fails closed. When it can't be fetched, it is
+// whatever the fetcher returned along with the error.
 func PopulatePullReqStatus(ctx *command.Context, fetcher vcs.PullReqStatusFetcher, cmds []command.ProjectContext) {
 	var status models.PullReqStatus
 	if slices.ContainsFunc(cmds, needsPullReqStatus) {
@@ -117,7 +118,6 @@ func PopulatePullReqStatus(ctx *command.Context, fetcher vcs.PullReqStatusFetche
 		status, err = fetcher.FetchPullStatus(ctx.Log, ctx.Pull)
 		if err != nil {
 			// Continue, because not all of the commands may need the status.
-			status = models.PullReqStatus{}
 			ctx.Log.Warn("unable to get pull request status: %s. Continuing with mergeable and approved assumed false", err)
 		}
 	}

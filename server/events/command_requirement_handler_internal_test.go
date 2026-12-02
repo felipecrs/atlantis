@@ -91,6 +91,8 @@ func TestPopulatePullReqStatus(t *testing.T) {
 		ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
 		MergeableStatus: models.MergeableStatus{IsMergeable: true},
 	}
+	// A fetcher may return part of the status along with an error.
+	approvedOnly := models.PullReqStatus{ApprovalStatus: models.ApprovalStatus{IsApproved: true}}
 	unneeded := command.ProjectContext{CommandName: command.Plan}
 	needed := command.ProjectContext{CommandName: command.Plan, PlanRequirements: []string{raw.ApprovedRequirement}}
 
@@ -105,11 +107,11 @@ func TestPopulatePullReqStatus(t *testing.T) {
 		{"not needed", []command.ProjectContext{unneeded, unneeded}, nil, 0, models.PullReqStatus{}},
 		{"needed by one", []command.ProjectContext{unneeded, needed}, nil, 1, satisfied},
 		{"needed by all", []command.ProjectContext{needed, needed, needed}, nil, 1, satisfied},
-		{"fetch error", []command.ProjectContext{needed, needed}, errors.New("err"), 1, models.PullReqStatus{}},
+		{"fetch error", []command.ProjectContext{needed, needed}, errors.New("err"), 1, approvedOnly},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			fetcher := &stubPullReqStatusFetcher{status: satisfied, err: c.err}
+			fetcher := &stubPullReqStatusFetcher{status: c.exp, err: c.err}
 			// A status left from an earlier phase must not survive.
 			ctx := &command.Context{Log: logging.NewNoopLogger(t), PullRequestStatus: satisfied}
 			for i := range c.cmds {
