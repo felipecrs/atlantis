@@ -276,7 +276,7 @@ var stringFlags = map[string]stringFlag{
 		defaultValue: DefaultAutoplanFileList,
 	},
 	BitbucketApiUserFlag: {
-		description: "Bitbucket username for API calls. If not set, defaults to bitbucket-user for backward compatibility. Can also be specified via the ATLANTIS_BITBUCKET_API_USER environment variable.",
+		description: "Email of the Atlassian account that owns the API token, for Bitbucket Cloud API calls. If not set, defaults to bitbucket-user for backward compatibility. Can also be specified via the ATLANTIS_BITBUCKET_API_USER environment variable.",
 	},
 	BitbucketUserFlag: {
 		description: "Bitbucket username for git operations.",
