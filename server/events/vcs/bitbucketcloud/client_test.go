@@ -487,6 +487,16 @@ func TestClient_PullIsMergeable(t *testing.T) {
 				IsMergeable: true,
 			},
 		},
+		"builds blocked by apply status in progress": {
+			Checks: `{"values": [
+				{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}},
+				{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "in_progress_builds"}}
+			]}`,
+			Statuses: `{"values": [{"key": "atlantis/plan", "state": "SUCCESSFUL"}, {"key": "atlantis/apply", "state": "INPROGRESS"}]}`,
+			ExpMergeable: models.MergeableStatus{
+				IsMergeable: true,
+			},
+		},
 		"builds blocked by ignored atlantis": {
 			Checks: `{"values": [
 				{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}},
@@ -677,6 +687,7 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 	logger := logging.NewNoopLogger(t)
 	cases := map[string]struct {
 		NextOrigin   string
+		EndlessPages bool
 		ExpMergeable models.MergeableStatus
 		ExpErr       string
 	}{
@@ -689,6 +700,10 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 		"different origin": {
 			NextOrigin: "http://internal.evil.host",
 			ExpErr:     "does not match base URL origin",
+		},
+		"too many pages": {
+			EndlessPages: true,
+			ExpErr:       "more than 1000 pages",
 		},
 	}
 
@@ -704,6 +719,10 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 				case statusesURL:
 					fmt.Fprintf(w, `{"values": [{"key": "atlantis/apply", "state": "FAILED"}], "next": "%s%s&page=2"}`, nextOrigin, statusesURL) // nolint: errcheck
 				case statusesURL + "&page=2":
+					if c.EndlessPages {
+						fmt.Fprintf(w, `{"values": [], "next": "%s%s&page=2"}`, nextOrigin, statusesURL) // nolint: errcheck
+						return
+					}
 					w.Write([]byte(`{"values": [{"key": "ci", "state": "FAILED"}]}`)) // nolint: errcheck
 				default:
 					t.Errorf("got unexpected request at %q", r.RequestURI)
