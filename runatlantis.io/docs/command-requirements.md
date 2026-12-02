@@ -255,6 +255,7 @@ to merge them. Now, they are not mergeable.
   don't prevent each other from applying.
 * Failed plans count as failed builds, so avoid `mergeable` in `plan_requirements` if the
   repository requires successful builds.
+* If Bitbucket Server can't determine whether there are conflicts, the pull request is not mergeable.
 
 :::
 

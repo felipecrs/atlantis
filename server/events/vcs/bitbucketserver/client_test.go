@@ -146,6 +146,10 @@ func TestClient_GetModifiedFilesPagination(t *testing.T) {
 }
 
 // pullRequestJSON returns the pull request in testdata, as a draft or not.
+// latestCommit is the last commit of the pull request in
+// testdata/pull-request.json.
+const latestCommit = "bdcaa224f4b65edb853a689404ef79cf47d8cdda"
+
 func pullRequestJSON(t *testing.T, draft bool) []byte {
 	pull, err := os.ReadFile(filepath.Join("testdata", "pull-request.json"))
 	Ok(t, err)
@@ -192,6 +196,13 @@ func TestClient_PullIsMergeable(t *testing.T) {
 			ExpMergeable: models.MergeableStatus{
 				IsMergeable: false,
 				Reason:      "Is a draft; Has conflicts; First veto",
+			},
+		},
+		"unknown conflicts": {
+			MergeStatus: `{"canMerge": true, "conflicted": false, "outcome": "UNKNOWN", "vetoes": []}`,
+			ExpMergeable: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "May have conflicts",
 			},
 		},
 		"merge conflict and vetoes": {
@@ -257,6 +268,7 @@ func TestClient_PullIsMergeableBuilds(t *testing.T) {
 	cases := map[string]struct {
 		vetoes     string
 		conflicted bool
+		unknown    bool
 		draft      bool
 		required   int
 		pages      []string
@@ -346,21 +358,38 @@ func TestClient_PullIsMergeableBuilds(t *testing.T) {
 			pages: []string{`{"key": "atlantis/apply", "state": "FAILED"}`},
 			exp:   models.MergeableStatus{Reason: "Has conflicts"},
 		},
+		"unknown conflicts too": {
+			vetoes: failedVeto, unknown: true,
+			pages: []string{`{"key": "atlantis/apply", "state": "FAILED"}`},
+			exp:   models.MergeableStatus{Reason: "May have conflicts"},
+		},
+		"own apply failed and in progress": {
+			vetoes: failedVeto + "," + inProgressVeto,
+			pages:  []string{`{"key": "atlantis/apply: p1", "state": "FAILED"}, {"key": "atlantis/apply: p2", "state": "INPROGRESS"}`},
+			exp:    mergeable,
+		},
+		"other build failed and in progress": {
+			vetoes: failedVeto + "," + inProgressVeto,
+			pages:  []string{`{"key": "ci", "state": "FAILED"}, {"key": "ci2", "state": "INPROGRESS"}`},
+			exp:    blocked,
+		},
 	}
 
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			requests := map[string]int{}
 			testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				Equals(t, "en", r.Header.Get("Accept-Language"))
+				requests[r.RequestURI]++
 				for i, page := range c.pages {
-					if r.RequestURI == fmt.Sprintf("/rest/build-status/1.0/commits/abc?start=%d", i) {
+					if r.RequestURI == fmt.Sprintf("/rest/build-status/1.0/commits/%s?start=%d", latestCommit, i) {
 						fmt.Fprintf(w, `{"values": [%s], "isLastPage": %t, "nextPageStart": %d}`, page, i == len(c.pages)-1, i+1) // nolint: errcheck
 						return
 					}
 				}
 				switch r.RequestURI {
 				case "/rest/api/1.0/projects/ow/repos/repo/pull-requests/1/merge":
-					fmt.Fprintf(w, `{"canMerge": false, "conflicted": %t, "vetoes": [%s]}`, c.conflicted, c.vetoes) // nolint: errcheck
+					fmt.Fprintf(w, `{"canMerge": false, "conflicted": %t, "outcome": %q, "vetoes": [%s]}`, c.conflicted, map[bool]string{true: "UNKNOWN"}[c.unknown], c.vetoes) // nolint: errcheck
 				case "/rest/api/1.0/projects/ow/repos/repo/pull-requests/1":
 					w.Write(pullRequestJSON(t, c.draft)) // nolint: errcheck
 				case "/rest/api/1.0/projects/ow/repos/repo/settings/pull-requests":
@@ -388,13 +417,15 @@ func TestClient_PullIsMergeableBuilds(t *testing.T) {
 				}, "atlantis", []string{"other", "another"})
 			Ok(t, err)
 			Equals(t, c.exp, act)
+			for uri, n := range requests {
+				Assert(t, n == 1, "requested %q %d times", uri, n)
+			}
 		})
 	}
 }
 
 // Test that we don't consider it mergeable if we can't tell which builds failed.
 func TestClient_PullIsMergeableBuildsErrors(t *testing.T) {
-	const settings = `{"requiredSuccessfulBuilds": 1}`
 	cases := map[string]struct {
 		pull     string
 		settings string
@@ -404,13 +435,13 @@ func TestClient_PullIsMergeableBuildsErrors(t *testing.T) {
 		"pull request not found":     {pull: "-", expErr: "unexpected status code: 404"},
 		"invalid pull request":       {pull: "[", expErr: "parsing response"},
 		"missing pull request state": {pull: "{}", expErr: "was missing fields"},
-		"settings not found":         {expErr: "unexpected status code: 404"},
+		"statuses not found":         {statuses: "-", expErr: "unexpected status code: 404"},
+		"missing status state":       {statuses: `{"values": [{"key": "a"}], "isLastPage": true}`, expErr: "was missing fields"},
+		"missing next page":          {statuses: `{"values": [], "isLastPage": false}`, expErr: "was missing nextPageStart"},
+		"invalid statuses":           {statuses: `[`, expErr: "parsing response"},
+		"settings not found":         {settings: "-", expErr: "unexpected status code: 404"},
 		"missing minimum":            {settings: `{}`, expErr: "was missing fields"},
 		"invalid settings":           {settings: `[`, expErr: "parsing response"},
-		"statuses not found":         {settings: settings, expErr: "unexpected status code: 404"},
-		"missing status state":       {settings: settings, statuses: `{"values": [{"key": "a"}], "isLastPage": true}`, expErr: "was missing fields"},
-		"missing next page":          {settings: settings, statuses: `{"values": [], "isLastPage": false}`, expErr: "was missing nextPageStart"},
-		"invalid statuses":           {settings: settings, statuses: `[`, expErr: "parsing response"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -422,9 +453,9 @@ func TestClient_PullIsMergeableBuildsErrors(t *testing.T) {
 				case "/rest/api/1.0/projects/ow/repos/repo/pull-requests/1":
 					body = cmp.Or(c.pull, string(pullRequestJSON(t, false)))
 				case "/rest/api/1.0/projects/ow/repos/repo/settings/pull-requests":
-					body = c.settings
-				case "/rest/build-status/1.0/commits/abc?start=0":
-					body = c.statuses
+					body = cmp.Or(c.settings, `{"requiredSuccessfulBuilds": 0}`)
+				case "/rest/build-status/1.0/commits/" + latestCommit + "?start=0":
+					body = cmp.Or(c.statuses, `{"values": [{"key": "atlantis/apply", "state": "FAILED"}], "isLastPage": true}`)
 				}
 				if body == "" || body == "-" {
 					http.Error(w, "not found", http.StatusNotFound)

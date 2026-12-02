@@ -81,11 +81,16 @@ type Changes struct {
 type MergeStatus struct {
 	CanMerge   *bool `json:"canMerge,omitempty" validate:"required"`
 	Conflicted *bool `json:"conflicted,omitempty" validate:"required"`
+	// Outcome is UNKNOWN when Bitbucket couldn't determine whether there are
+	// conflicts.
+	Outcome string `json:"outcome,omitempty"`
 	// Vetoes are the merge checks that are preventing the merge.
-	Vetoes []struct {
-		SummaryMessage  string `json:"summaryMessage,omitempty"`
-		DetailedMessage string `json:"detailedMessage,omitempty"`
-	} `json:"vetoes,omitempty"`
+	Vetoes []Veto `json:"vetoes,omitempty"`
+}
+
+type Veto struct {
+	SummaryMessage  string `json:"summaryMessage,omitempty"`
+	DetailedMessage string `json:"detailedMessage,omitempty"`
 }
 
 type PullRequestSettings struct {

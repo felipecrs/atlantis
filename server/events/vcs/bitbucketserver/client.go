@@ -269,7 +269,10 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	if err != nil {
 		return models.MergeableStatus{}, err
 	}
-	if *mergeStatus.CanMerge && !*mergeStatus.Conflicted && !pullResp.Draft {
+	// Bitbucket couldn't determine whether there are conflicts, so we can't
+	// assume there are none.
+	unknownConflicts := mergeStatus.Outcome == "UNKNOWN"
+	if *mergeStatus.CanMerge && !*mergeStatus.Conflicted && !unknownConflicts && !pullResp.Draft {
 		return models.MergeableStatus{
 			IsMergeable: true,
 		}, nil
@@ -281,22 +284,27 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	if *mergeStatus.Conflicted {
 		reasons = append(reasons, "Has conflicts")
 	}
-	ignoredVetoes := 0
+	if unknownConflicts {
+		reasons = append(reasons, "May have conflicts")
+	}
+	isBuildVeto := func(veto Veto) bool { return slices.Contains(buildVetoes, veto.DetailedMessage) }
+	// Our own apply statuses must not prevent us from applying again.
+	ignoreBuildVetoes := false
+	if slices.ContainsFunc(mergeStatus.Vetoes, isBuildVeto) {
+		// Bitbucket checks the builds of the last commit, which may be newer than
+		// pull.HeadCommit.
+		ignoreBuildVetoes, err = b.onlyIgnoredStatusesUnsuccessful(projectKey, repo, *pullResp.FromRef.LatestCommit, vcsstatusname, ignoreVCSStatusNames)
+		if err != nil {
+			return models.MergeableStatus{}, err
+		}
+	}
 	for _, veto := range mergeStatus.Vetoes {
-		if slices.Contains(buildVetoes, veto.DetailedMessage) {
-			// Our own apply statuses must not prevent us from applying again.
-			onlyIgnored, err := b.onlyIgnoredStatusesUnsuccessful(projectKey, repo, pull, vcsstatusname, ignoreVCSStatusNames)
-			if err != nil {
-				return models.MergeableStatus{}, err
-			}
-			if onlyIgnored {
-				ignoredVetoes++
-				continue
-			}
+		if (ignoreBuildVetoes && isBuildVeto(veto)) || slices.Contains(reasons, veto.SummaryMessage) {
+			continue
 		}
 		reasons = append(reasons, veto.SummaryMessage)
 	}
-	if ignoredVetoes > 0 && len(reasons) == 0 {
+	if ignoreBuildVetoes && len(reasons) == 0 {
 		return models.MergeableStatus{
 			IsMergeable: true,
 		}, nil
@@ -308,24 +316,10 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 }
 
 // onlyIgnoredStatusesUnsuccessful returns true if there are unsuccessful commit
-// statuses in the pull request, all of them are either our apply statuses or
-// from the ignored Atlantis services, and the minimum of successful builds is
-// met without our apply statuses.
-func (b *Client) onlyIgnoredStatusesUnsuccessful(projectKey string, repo models.Repo, pull models.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (bool, error) {
-	// Failed and in progress builds count towards the minimum in the veto, so it
-	// doesn't tell if there are successful builds missing.
-	resp, err := b.makeRequest("GET", fmt.Sprintf("%s/rest/api/1.0/projects/%s/repos/%s/settings/pull-requests", b.BaseURL, projectKey, repo.Name), nil)
-	if err != nil {
-		return false, err
-	}
-	var settings PullRequestSettings
-	if err := json.Unmarshal(resp, &settings); err != nil {
-		return false, fmt.Errorf("parsing response %q: %w", string(resp), err)
-	}
-	if err := validator.New().Struct(settings); err != nil {
-		return false, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
-	}
-
+// statuses in the commit, all of them are either our apply statuses or from the
+// ignored Atlantis services, and the minimum of successful builds is met without
+// our apply statuses.
+func (b *Client) onlyIgnoredStatusesUnsuccessful(projectKey string, repo models.Repo, commit string, vcsstatusname string, ignoreVCSStatusNames []string) (bool, error) {
 	applyPrefix := fmt.Sprintf("%s/%s", vcsstatusname, command.Apply.String())
 	found := false
 	successful := 0
@@ -333,7 +327,7 @@ func (b *Client) onlyIgnoredStatusesUnsuccessful(projectKey string, repo models.
 	// We'll only loop 1000 times as a safety measure.
 	maxLoops := 1000
 	for range maxLoops {
-		resp, err := b.makeRequest("GET", fmt.Sprintf("%s/rest/build-status/1.0/commits/%s?start=%d", b.BaseURL, pull.HeadCommit, nextPageStart), nil)
+		resp, err := b.makeRequest("GET", fmt.Sprintf("%s/rest/build-status/1.0/commits/%s?start=%d", b.BaseURL, commit, nextPageStart), nil)
 		if err != nil {
 			return false, err
 		}
@@ -359,7 +353,10 @@ func (b *Client) onlyIgnoredStatusesUnsuccessful(projectKey string, repo models.
 			}
 		}
 		if *statuses.IsLastPage {
-			return found && successful >= *settings.RequiredSuccessfulBuilds, nil
+			if !found {
+				return false, nil
+			}
+			return b.minimumSuccessfulBuildsMet(projectKey, repo, successful)
 		}
 		if statuses.NextPageStart == nil {
 			return false, fmt.Errorf("response %q was missing nextPageStart", string(resp))
@@ -367,6 +364,24 @@ func (b *Client) onlyIgnoredStatusesUnsuccessful(projectKey string, repo models.
 		nextPageStart = *statuses.NextPageStart
 	}
 	return false, nil
+}
+
+// minimumSuccessfulBuildsMet returns true if successful builds are enough for the
+// repository. Failed and in progress builds count towards the minimum in the
+// veto, so it doesn't tell if there are successful builds missing.
+func (b *Client) minimumSuccessfulBuildsMet(projectKey string, repo models.Repo, successful int) (bool, error) {
+	resp, err := b.makeRequest("GET", fmt.Sprintf("%s/rest/api/1.0/projects/%s/repos/%s/settings/pull-requests", b.BaseURL, projectKey, repo.Name), nil)
+	if err != nil {
+		return false, err
+	}
+	var settings PullRequestSettings
+	if err := json.Unmarshal(resp, &settings); err != nil {
+		return false, fmt.Errorf("parsing response %q: %w", string(resp), err)
+	}
+	if err := validator.New().Struct(settings); err != nil {
+		return false, fmt.Errorf("response %q was missing fields: %w", string(resp), err)
+	}
+	return successful >= *settings.RequiredSuccessfulBuilds, nil
 }
 
 // UpdateStatus updates the status of a commit.
