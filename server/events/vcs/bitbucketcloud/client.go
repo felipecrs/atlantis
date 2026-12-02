@@ -307,10 +307,11 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 	// Already queued pull requests are still open, and it's the state check that
 	// blocks them.
 	queued := slices.ContainsFunc(checks.Values, func(check MergeabilityCheck) bool { return check.Queued })
+	failedBuildsRequired := slices.ContainsFunc(checks.Values, func(check MergeabilityCheck) bool {
+		return check.Required && check.Check.Kind == "failed_builds"
+	})
 	var blockers, buildBlockers []string
-	failedBuildsRequired := false
 	for _, check := range checks.Values {
-		failedBuildsRequired = failedBuildsRequired || check.Required && check.Check.Kind == "failed_builds"
 		// Bitbucket couldn't determine whether there are conflicts, so we can't
 		// assume there are none.
 		unknownConflicts := *check.Type == "git_mergeability_check" && *check.Status == "UNKNOWN"
@@ -339,10 +340,10 @@ func (b *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
 		if !onlyIgnored {
 			blockers = append(blockers, buildBlockers...)
 		}
-		// Security: due to a Bitbucket bug, stopped builds are ignored, so anyone
-		// could bypass the builds merge checks by cancelling a build.
-		// Once https://jira.atlassian.com/browse/BCLOUD-23389 is fixed, delete
-		// this, failedBuildsRequired, stopped, others and MergeabilityCheck.Required.
+		// Security: Bitbucket's builds merge checks ignore stopped builds, so anyone
+		// could bypass them by cancelling a build.
+		// TODO: revert the change that added this once Bitbucket blocks merges on stopped
+		// builds: https://jira.atlassian.com/browse/BCLOUD-23389
 		if failedBuildsRequired && stopped && !slices.Contains(buildBlockers, "failed_builds") {
 			blockers = append(blockers, "stopped_builds")
 		}
