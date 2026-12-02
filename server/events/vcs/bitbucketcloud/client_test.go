@@ -668,3 +668,21 @@ func TestClient_HidePRComments(t *testing.T) {
 	Ok(t, err)
 	Equals(t, 2, called)
 }
+
+// Test that it's not an error if the pull request is added to a merge queue
+// instead of being merged.
+func TestClient_MergePullMergeQueue(t *testing.T) {
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Equals(t, "POST", r.Method)
+		Equals(t, "/2.0/repositories/owner/repo/pullrequests/1/merge", r.RequestURI)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer testServer.Close()
+
+	client := bitbucketcloud.New(http.DefaultClient, "user", "pass", "", "runatlantis.io")
+	client.BaseURL = testServer.URL
+	Ok(t, client.MergePull(logging.NewNoopLogger(t), models.PullRequest{
+		Num:      1,
+		BaseRepo: models.Repo{FullName: "owner/repo"},
+	}, models.PullRequestOptions{}))
+}
