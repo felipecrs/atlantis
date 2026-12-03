@@ -27,14 +27,8 @@ const (
 	statusesURL = "/2.0/repositories/owner/repo/commit/75d1e7c57cd9/statuses?pagelen=100"
 )
 
-// writePull responds with a pull request whose last commit is the one in
-// statusesURL.
-func writePull(t *testing.T, w http.ResponseWriter) {
-	t.Helper()
-	pull, err := os.ReadFile(filepath.Join("testdata", "pull-approved.json"))
-	Ok(t, err)
-	w.Write(pull) // nolint: errcheck
-}
+// pullFile has a pull request whose last commit is the one in statusesURL.
+var pullFile = filepath.Join("testdata", "pull-approved.json")
 
 // Should follow pagination properly.
 func TestClient_GetModifiedFilesPagination(t *testing.T) {
@@ -563,7 +557,24 @@ func TestClient_PullIsMergeable(t *testing.T) {
 			ExpErr: "was missing fields",
 		},
 		"missing blocking": {
-			Checks: `{"values": [{"type": "pullrequest_state_check", "status": "PASSED", "required": true}]}`,
+			Checks: `{"values": [
+				{"type": "pullrequest_state_check", "status": "PASSED", "required": true, "blocking": false, "state": "OPEN"},
+				{"type": "standard_merge_check", "status": "PENDING", "required": true, "check": {"kind": "new_check"}}
+			]}`,
+			ExpMergeable: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Blocked by new_check",
+			},
+		},
+		"missing status": {
+			Checks: `{"values": [{"type": "git_mergeability_check", "required": true, "blocking": false}]}`,
+			ExpMergeable: models.MergeableStatus{
+				IsMergeable: false,
+				Reason:      "Blocked by git_mergeability_check",
+			},
+		},
+		"missing type": {
+			Checks: `{"values": [{"status": "PASSED", "required": true, "blocking": false}]}`,
 			ExpErr: "was missing fields",
 		},
 		"http error": {
@@ -583,7 +594,7 @@ func TestClient_PullIsMergeable(t *testing.T) {
 					w.Write([]byte(c.Checks)) // nolint: errcheck
 					return
 				case pullURL:
-					writePull(t, w)
+					http.ServeFile(w, r, pullFile)
 				case statusesURL:
 					w.Write([]byte(c.Statuses)) // nolint: errcheck
 					return
@@ -648,12 +659,16 @@ func TestClient_PullIsMergeableTruncatedStatuses(t *testing.T) {
 				switch r.RequestURI {
 				case "/2.0/repositories/owner/repo/commit/sha/statuses/build":
 					body, err := io.ReadAll(r.Body)
-					Ok(t, err)
+					if err != nil {
+						t.Errorf("reading the status: %s", err)
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
 					statuses = append(statuses, string(body))
 				case mergeabilityURL:
 					w.Write([]byte(`{"values": [{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}}]}`)) // nolint: errcheck
 				case pullURL:
-					writePull(t, w)
+					http.ServeFile(w, r, pullFile)
 				case statusesURL:
 					fmt.Fprintf(w, `{"values": [%s]}`, strings.Join(statuses, ",")) // nolint: errcheck
 				default:
@@ -714,7 +729,7 @@ func TestClient_PullIsMergeableStatusesPagination(t *testing.T) {
 				case mergeabilityURL:
 					w.Write([]byte(`{"values": [{"type": "standard_merge_check", "status": "FAILED", "required": true, "blocking": true, "check": {"kind": "failed_builds"}}]}`)) // nolint: errcheck
 				case pullURL:
-					writePull(t, w)
+					http.ServeFile(w, r, pullFile)
 				case statusesURL:
 					fmt.Fprintf(w, `{"values": [{"key": "atlantis/apply", "state": "FAILED"}], "next": "%s%s&page=2"}`, nextOrigin, statusesURL) // nolint: errcheck
 				case statusesURL + "&page=2":
