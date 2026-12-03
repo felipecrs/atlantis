@@ -13,7 +13,6 @@ import (
 	"github.com/runatlantis/atlantis/server/events/models/testdata"
 	"github.com/runatlantis/atlantis/server/logging"
 	"github.com/runatlantis/atlantis/server/metrics/metricstest"
-	. "github.com/runatlantis/atlantis/testing"
 )
 
 func TestImportCommandRunner_Run(t *testing.T) {
@@ -21,37 +20,24 @@ func TestImportCommandRunner_Run(t *testing.T) {
 	RegisterMockTestingT(t)
 
 	tests := []struct {
-		name          string
-		silenced      bool
-		pullReqStatus models.PullReqStatus
-		projectCmds   []command.ProjectContext
-		expComment    string
-		expNoComment  bool
+		name         string
+		silenced     bool
+		projectCmds  []command.ProjectContext
+		expComment   string
+		expNoComment bool
 	}{
 		{
-			name: "success with zero projects",
-			pullReqStatus: models.PullReqStatus{
-				ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
-				MergeableStatus: models.MergeableStatus{IsMergeable: true},
-			},
+			name:        "success with zero projects",
 			projectCmds: []command.ProjectContext{},
 			expComment:  "Ran Import for 0 projects:",
 		},
 		{
-			name: "failure with multiple projects",
-			pullReqStatus: models.PullReqStatus{
-				ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
-				MergeableStatus: models.MergeableStatus{IsMergeable: true},
-			},
+			name:        "failure with multiple projects",
 			projectCmds: []command.ProjectContext{{}, {}},
 			expComment:  "**Import Failed**: import cannot run on multiple projects. please specify one project.",
 		},
 		{
-			name: "no comment with zero projects and silencing",
-			pullReqStatus: models.PullReqStatus{
-				ApprovalStatus:  models.ApprovalStatus{IsApproved: true},
-				MergeableStatus: models.MergeableStatus{IsMergeable: true},
-			},
+			name:         "no comment with zero projects and silencing",
 			projectCmds:  []command.ProjectContext{},
 			silenced:     true,
 			expNoComment: true,
@@ -75,12 +61,11 @@ func TestImportCommandRunner_Run(t *testing.T) {
 			}
 			cmd := &events.CommentCommand{Name: command.Import}
 
-			When(pullReqStatusFetcher.FetchPullStatus(logger, modelPull)).ThenReturn(tt.pullReqStatus, nil)
 			When(projectCommandBuilder.BuildImportCommands(ctx, cmd)).ThenReturn(tt.projectCmds, nil)
 
 			importCommandRunner.Run(ctx, cmd)
 
-			Assert(t, ctx.PullRequestStatus.MergeableStatus.IsMergeable == true, "PullRequestStatus must be set for import_requirements")
+			pullReqStatusFetcher.VerifyWasCalled(Never()).FetchPullStatus(Any[logging.SimpleLogging](), Any[models.PullRequest]())
 			if tt.expNoComment {
 				vcsClient.VerifyWasCalled(Never()).CreateComment(
 					Any[logging.SimpleLogging](), Any[models.Repo](), Any[int](), Any[string](), Any[string]())

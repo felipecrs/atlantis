@@ -345,9 +345,6 @@ func (a *APIController) Apply(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.Locker.UnlockByPull(ctx.HeadRepo.FullName, ctx.Pull.Num) // nolint: errcheck
 
-	// The API apply endpoint runs plan first. Refresh PR status afterward so
-	// apply requirements evaluate the VCS state the plan phase just produced.
-	a.populatePullRequestStatus(ctx)
 	seedPullStatusFromPlanResult(ctx, result)
 
 	// We can now prepare and run the apply step
@@ -542,8 +539,6 @@ func (a *APIController) apiSetup(ctx *command.Context, cmdName command.Name) (er
 	ctx.Log.Debug("got workspace lock")
 	defer unlockFn()
 
-	headBeforeResolve := ctx.Pull.HeadCommit
-	baseBeforeResolve := ctx.Pull.BaseBranch
 	if err := a.seedAPIPrBaseBranch(ctx); err != nil {
 		return sanitizeAPIError(ctx, err)
 	}
@@ -556,9 +551,6 @@ func (a *APIController) apiSetup(ctx *command.Context, cmdName command.Name) (er
 
 	if err := resolveAPIHeadCommit(ctx, repoDir, checkoutMergeEnabled(a.WorkingDir)); err != nil {
 		return sanitizeAPIError(ctx, err)
-	}
-	if ctx.Pull.Num > 0 && (ctx.Pull.HeadCommit != headBeforeResolve || ctx.Pull.BaseBranch != baseBeforeResolve) {
-		a.populatePullRequestStatus(ctx)
 	}
 	return sanitizeAPIError(ctx, verifyNonPRBaseBranchReachability(ctx, repoDir))
 }
@@ -752,6 +744,8 @@ func (a *APIController) apiPlan(request *APIRequest, ctx *command.Context) (_ *c
 		return &command.Result{ProjectResults: []command.ProjectResult{}}, nil
 	}
 
+	a.populatePullRequestStatus(ctx, cmds)
+
 	// Update the combined plan commit status to pending
 	if !ctx.SuppressVCSStatus {
 		if err := a.CommitStatusUpdater.UpdateCombined(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull, models.PendingCommitStatus, command.Plan); err != nil {
@@ -900,6 +894,10 @@ func (a *APIController) apiApply(request *APIRequest, ctx *command.Context) (*co
 		}
 		return &command.Result{ProjectResults: []command.ProjectResult{}}, nil
 	}
+
+	// The API apply endpoint runs plan first. Refresh PR status here so apply
+	// requirements evaluate the VCS state the plan phase just produced.
+	a.populatePullRequestStatus(ctx, cmds)
 
 	// Update the combined apply commit status to pending
 	if !ctx.SuppressVCSStatus {
@@ -1184,24 +1182,16 @@ func (a *APIController) apiParseAndValidate(r *http.Request) (*APIRequest, *comm
 		SortByExecutionOrder:      true,
 		ExactProjectNameMatching:  true,
 	}
-	a.populatePullRequestStatus(ctx)
 	a.populatePullStatus(ctx)
 	return &request, ctx, http.StatusOK, nil
 }
 
-func (a *APIController) populatePullRequestStatus(ctx *command.Context) {
+func (a *APIController) populatePullRequestStatus(ctx *command.Context, cmds []command.ProjectContext) {
 	if ctx.Pull.Num <= 0 || a.PullReqStatusFetcher == nil {
 		return
 	}
 
-	status, err := a.PullReqStatusFetcher.FetchPullStatus(ctx.Log, ctx.Pull)
-	if err != nil {
-		ctx.PullRequestStatus = models.PullReqStatus{}
-		ctx.Log.Warn("unable to get pull request status: %s. Continuing with mergeable and approved assumed false", err)
-		return
-	}
-
-	ctx.PullRequestStatus = status
+	events.PopulatePullReqStatus(ctx, a.PullReqStatusFetcher, cmds)
 }
 
 func (a *APIController) populatePullStatus(ctx *command.Context) {
