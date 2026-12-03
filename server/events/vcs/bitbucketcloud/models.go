@@ -53,6 +53,8 @@ type MergeabilityCheck struct {
 	Blocking *bool `json:"blocking,omitempty"`
 	// Queued is only set for merge queue checks.
 	Queued bool `json:"queued,omitempty"`
+	// Required is whether Bitbucket enforces this check, even if it passed.
+	Required bool `json:"required,omitempty"`
 	// State is only set for pull request state checks.
 	State string `json:"state,omitempty"`
 	// Reason is only set for git mergeability checks.
