@@ -241,11 +241,33 @@ including the pull request being a draft.
 
 #### Bitbucket Server
 
-For Bitbucket Server, we just check if there is a conflict that is preventing a
-merge. We don't check anything else because Bitbucket's API doesn't support it.
+For Bitbucket Server, a pull request is mergeable if it's not a draft, has no conflicts and no
+[merge check](https://confluence.atlassian.com/bitbucketserver/checks-for-merging-pull-requests-776640039.html)
+is vetoing the merge.
 
-If you need a specific check, please
-[open an issue](https://github.com/runatlantis/atlantis/issues/new).
+::: warning Behavior change
+Previously, drafts could be applied, since Bitbucket Server doesn't count that as a veto even though it refuses
+to merge them. Now, they are not mergeable. Neither are pull requests for which Bitbucket Server can't determine
+whether there are conflicts.
+:::
+
+::: warning
+
+* Bitbucket Server counts the Atlantis commit statuses as builds. Atlantis ignores failed and
+  in progress builds if they are all from `atlantis apply`, so Bitbucket Server may still
+  prevent the merge until the apply succeeds. This only covers the minimum successful builds
+  merge check, which Atlantis recognizes by its message in English. So the profile of the user
+  it runs as must not have another language set.
+* When Atlantis ignores them, the minimum of successful builds must still be met without the
+  successful ones from `atlantis apply`, as it was before the first apply. And if the commit has 100
+  builds or more, Atlantis can't tell where they come from, so it doesn't ignore them.
+* If you run multiple Atlantis servers against the repository, use
+  [`--ignore-vcs-status-names`](server-configuration.md#ignore-vcs-status-names) so that they
+  don't prevent each other from applying.
+* Failed plans count as failed builds, so avoid `mergeable` in `plan_requirements` if the
+  repository requires successful builds.
+
+:::
 
 #### Azure DevOps
 
