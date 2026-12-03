@@ -130,7 +130,7 @@ Take the URL that ngrok output and create a webhook in your GitHub, GitLab or Bi
     </ul>
 </details>
 
-### Bitbucket Server (aka Stash) Webhook
+### Bitbucket Server Webhook
 
 <details>
     <summary>Expand</summary>
@@ -207,16 +207,17 @@ TOKEN="{YOUR_TOKEN}"
 
 ### Bitbucket Cloud (bitbucket.org) Access Token
 
-- follow [BitBucket Cloud: Create an app password](https://support.atlassian.com/bitbucket-cloud/docs/create-an-app-password/)
-- Label the password "atlantis"
-- Select **Pull requests**: **Read** and **Write** so that Atlantis can read your pull requests and write comments to them
-- set the token as an environment variable
+- follow [Bitbucket Cloud: Create an API token](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/), with **Create API token with scopes** and the **Bitbucket** app
+- Name the token "atlantis"
+- Select the scopes `read:repository:bitbucket`, `read:pullrequest:bitbucket` and `read:user:bitbucket`
+- set the token, and the email of your Atlassian account, as environment variables
 
 ```shell
 TOKEN="{YOUR_TOKEN}"
+EMAIL="{YOUR_EMAIL}"
 ```
 
-### Bitbucket Server (aka Stash) Access Token
+### Bitbucket Server Access Token
 
 - Click on your avatar in the top right and select **Manage account**
 - Click **HTTP access tokens** in the sidebar
@@ -308,11 +309,12 @@ atlantis server \
 atlantis server \
 --atlantis-url="$URL" \
 --bitbucket-user="$USERNAME" \
+--bitbucket-api-user="$EMAIL" \
 --bitbucket-token="$TOKEN" \
 --repo-allowlist="$REPO_ALLOWLIST"
 ```
 
-### Bitbucket Server (aka Stash) Command
+### Bitbucket Server Command
 
 ```bash
 BASE_URL=YOUR_BITBUCKET_SERVER_URL # ex. http://bitbucket.mycorp:7990

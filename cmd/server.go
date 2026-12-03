@@ -276,16 +276,16 @@ var stringFlags = map[string]stringFlag{
 		defaultValue: DefaultAutoplanFileList,
 	},
 	BitbucketApiUserFlag: {
-		description: "Bitbucket username for API calls. If not set, defaults to bitbucket-user for backward compatibility. Can also be specified via the ATLANTIS_BITBUCKET_API_USER environment variable.",
+		description: "Email of the Atlassian account that owns the API token, for Bitbucket Cloud API calls. If not set, defaults to bitbucket-user for backward compatibility. Can also be specified via the ATLANTIS_BITBUCKET_API_USER environment variable.",
 	},
 	BitbucketUserFlag: {
 		description: "Bitbucket username for git operations.",
 	},
 	BitbucketTokenFlag: {
-		description: "Bitbucket app password of API user. Can also be specified via the ATLANTIS_BITBUCKET_TOKEN environment variable.",
+		description: "API token of the API user for Bitbucket Cloud, or HTTP access token for Bitbucket Server. Can also be specified via the ATLANTIS_BITBUCKET_TOKEN environment variable.",
 	},
 	BitbucketBaseURLFlag: {
-		description: "Base URL of Bitbucket Server (aka Stash) installation." +
+		description: "Base URL of Bitbucket Server installation." +
 			" Must include 'http://' or 'https://'." +
 			" If using Bitbucket Cloud (bitbucket.org), do not set.",
 		defaultValue: DefaultBitbucketBaseURL,

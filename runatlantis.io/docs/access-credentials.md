@@ -24,7 +24,7 @@ generate an access token. Read on for the instructions for your specific Git hos
 * [GitLab](#gitlab)
 * [Gitea](#gitea)
 * [Bitbucket Cloud (bitbucket.org)](#bitbucket-cloud-bitbucket-org)
-* [Bitbucket Server (aka Stash)](#bitbucket-server-aka-stash)
+* [Bitbucket Server](#bitbucket-server)
 * [Azure DevOps](#azure-devops)
 
 ### GitHub user
@@ -141,17 +141,20 @@ Since v0.30.0, a new permission for `Actions` has been added, which is required 
 
 ### Bitbucket Cloud (bitbucket.org)
 
-* Create an App Password by following [BitBucket Cloud: Create an app password](https://support.atlassian.com/bitbucket-cloud/docs/create-an-app-password/)
-* Label the password "atlantis"
-* Select **Pull requests**: **Read** and **Write** so that Atlantis can read your pull requests and write comments to them. If you want to enable the [hide-prev-plan-comments](server-configuration.md#hide-prev-plan-comments) feature and thus delete old comments, please add **Account**: **Read** as well.
-* **Account**: **Read** also allows Atlantis to identify and ignore its own comments. For scoped API tokens, the equivalent permission is `read:user:bitbucket`. If the identity lookup fails, Atlantis logs a warning and continues normal command processing. In that case, its own comments may still be parsed as commands, including producing parsing errors.
-* Record the access token
+* Create an API token by following [Bitbucket Cloud: Create an API token](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/), with **Create API token with scopes** and the **Bitbucket** app
+* Name the token "atlantis"
+* Select these scopes:
+  * `read:repository:bitbucket`, so that Atlantis can clone the repository and set commit statuses
+  * `read:pullrequest:bitbucket`, so that Atlantis can read your pull requests and comment on them
+  * `read:user:bitbucket`, so that Atlantis can identify and ignore its own comments, and delete the old ones with [hide-prev-plan-comments](server-configuration.md#hide-prev-plan-comments). If the identity lookup fails, Atlantis logs a warning and continues normal command processing. In that case, its own comments may still be parsed as commands, including producing parsing errors.
+  * `write:pullrequest:bitbucket`, only if you use [automerging](automerging.md)
+* Record the token. Atlantis uses it with the email of your Atlassian account as [`--bitbucket-api-user`](server-configuration.md#bitbucket-api-user).
 
-### Bitbucket Server (aka Stash)
+### Bitbucket Server
 
 * Click on your avatar in the top right and select **Manage account**
-* Click **Personal access tokens** in the sidebar
-* Click **Create a token**
+* Click **HTTP access tokens** in the sidebar
+* Click **Create token**
 * Name the token **atlantis**
 * Give the token **Read** Project permissions and **Write** Pull request permissions
 * Click **Create** and record the access token
